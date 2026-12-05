@@ -1,0 +1,22 @@
+# secrets
+.env
+*.env.local
+
+# python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# node
+node_modules/
+dist/
+
+# models and data (too big for GitHub; models live on Hugging Face Hub)
+gulfmix_model/
+gulfmix_ckpt/
+*.safetensors
+*.bin
+data/
+
+.DS_Store

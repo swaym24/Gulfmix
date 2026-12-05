@@ -1,0 +1,35 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Readex Pro", system-ui, sans-serif;
+  --color-paper: #eef3f1;
+  --color-card: #f8fbfa;
+  --color-ink: #14302b;
+  --color-ink-soft: #4d6862;
+  --color-line: #c9d6d1;
+  --color-sea: #1f8a70;
+  --color-crimson: #b3263e;
+  --color-stone: #8a9a96;
+  --color-date: #f2c14e;
+  --color-tide: #cfe6df;
+}
+
+html { background: var(--color-paper); color: var(--color-ink); }
+body { font-family: var(--font-sans); -webkit-font-smoothing: antialiased; }
+
+/* Script highlighting: the signature of the product */
+.mark-arabizi {
+  background: linear-gradient(180deg, transparent 55%, color-mix(in srgb, var(--color-date) 75%, transparent) 55%);
+  border-radius: 2px;
+}
+.mark-arabic {
+  background: color-mix(in srgb, var(--color-tide) 85%, transparent);
+  border-radius: 6px;
+  padding: 0 0.15em;
+}
+
+:focus-visible { outline: 3px solid var(--color-sea); outline-offset: 2px; border-radius: 6px; }
+
+@keyframes ink-in { from { opacity: 0; filter: blur(2px); } to { opacity: 1; filter: blur(0); } }
+.ink-in span { animation: ink-in 420ms ease-out both; }
+@media (prefers-reduced-motion: reduce) { .ink-in span { animation: none; } }
