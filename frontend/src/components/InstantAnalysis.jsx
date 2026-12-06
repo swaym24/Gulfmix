@@ -117,7 +117,7 @@ export default function InstantAnalysis({ name, address = "", mine = false, bran
           <div className="mt-5 flex flex-wrap items-center gap-3">
             <Button variant="quiet" className="!px-4 !py-1.5 text-[14px]" aria-expanded={onOpenAll ? undefined : showAll}
               onClick={() => (onOpenAll ? onOpenAll(batch) : setShowAll(!showAll))}>{!onOpenAll && showAll ? "Hide every review" : "See every review"}</Button>
-            {batch.upload_id && <span className="text-[14px] text-sea">Saved to History.</span>}
+            {batch.upload_id && <span className="text-[14px] text-sea">Saved to Insights, Competitors.</span>}
           </div>
           {!onOpenAll && showAll && (
             <div className="mt-10 border-t border-line pt-10">

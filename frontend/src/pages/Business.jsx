@@ -14,21 +14,6 @@ const SINGULAR = { "": "business", food: "place to eat or drink", shops: "shop",
 export const CATEGORIES = [
   ["", "All types"], ["food", "Food and drink"], ["shops", "Shops"], ["clothing", "Clothing"], ["hotels", "Hotels"], ["services", "Services"],
 ];
-const WORDS = {
-  food: /caf[eé]|coffee|restaurant|food|karak|tea|shawarma|burger|pizza|bakery|eat|dining/i,
-  clothing: /cloth|fashion|boutique|shoe|abaya|jewel|wear|tailor/i,
-  hotels: /hotel|stay|resort|hostel|apartment/i,
-  services: /salon|spa|barber|clinic|dentist|laundry|gym|beauty|car wash|pharmacy/i,
-  shops: /shop|store|supermarket|market|mall|electronics|perfume|grocery/i,
-};
-
-/** "cafés in JLT" -> {mode: area, area: JLT, category: food}; "Chai Spot" -> {mode: name}. */
-export function readQuery(q) {
-  const m = q.match(/^(.*?)\s+(?:in|near|at|around)\s+(.+)$/i);
-  if (!m) return { mode: "name", text: q.trim(), category: "" };
-  const category = Object.entries(WORDS).find(([, re]) => re.test(m[1]))?.[0] || "";
-  return { mode: "area", text: m[2].trim(), category };
-}
 
 function mapUrl(p) {
   const d = 0.004;
@@ -87,115 +72,83 @@ function PlaceDetails({ p, dbAvailable, autoReviews, business, aiEnabled }) {
   );
 }
 
-/** Search from the header: one best match for a name, or every place of a type in an area. */
+/** Search from the header, like Google: one box for names, types of place and areas. */
 export default function Business({ query, dbAvailable, autoReviews, business, aiEnabled }) {
-  const initial = readQuery(query);
-  const [mode, setMode] = useState(initial.mode);
-  const [text, setText] = useState(initial.text);
-  const [category, setCategory] = useState(initial.category);
-  const [res, setRes] = useState(null);            // {places, area, attribution}
+  const [text, setText] = useState(query);
+  const [category, setCategory] = useState("");
+  const [res, setRes] = useState(null);            // {places, area, category, attribution}
   const [picked, setPicked] = useState(null);      // place shown in detail
-  const [showOthers, setShowOthers] = useState(false);
   const [error, setError] = useState("");
 
-  useEffect(() => {
-    const q = readQuery(query);
-    setMode(q.mode); setText(q.text); setCategory(q.category);
-    run(q.mode, q.text, q.category);
-  }, [query]);   // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { setText(query); setCategory(""); run(query, ""); }, [query]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   function remember(place) {
     if (!dbAvailable || !place) return;
     ensureWorkspace().then(() => api.addSearch(place.name, place.address || "")).catch(() => {});
   }
 
-  async function run(m = mode, t = text, c = category) {
+  async function run(t = text, c = category) {
     if (t.trim().length < 2) return;
-    setRes(null); setPicked(null); setShowOthers(false); setError("");
+    setRes(null); setPicked(null); setError("");
     try {
-      const r = await api.places(t.trim(), c, m);
+      const r = await api.places(t.trim(), c, "smart");
       setRes(r);
-      if (m === "name" && r.places[0]) { setPicked(r.places[0]); remember(r.places[0]); }
+      const top = r.places[0];
+      const word = t.trim().toLowerCase();
+      // a business name: open the best match straight away, the rest stay listed below
+      if (top && !r.area && top.name.toLowerCase().startsWith(word)) { setPicked(top); remember(top); }
     } catch (e) { setError(e.message); setRes({ places: [] }); }
   }
   const open = (p) => { setPicked(p); remember(p); window.scrollTo({ top: 0, behavior: "smooth" }); };
 
   const controls = (
     <form onSubmit={(e) => { e.preventDefault(); run(); }} className="flex flex-wrap items-center gap-3">
-      <div role="group" aria-label="Search for" className="flex rounded-full border border-line p-0.5">
-        {[["name", "A business"], ["area", "Places in an area"]].map(([id, label]) => (
-          <button key={id} type="button" aria-pressed={mode === id} onClick={() => { setMode(id); run(id, text, category); }}
-            className={`rounded-full px-3.5 py-1 text-[14px] ${mode === id ? "bg-ink text-paper" : "text-ink-soft hover:text-ink"}`}>{label}</button>
-        ))}
-      </div>
-      <input value={text} onChange={(e) => setText(e.target.value)} aria-label={mode === "area" ? "Area" : "Business name"}
-        placeholder={mode === "area" ? "Area, e.g. JLT or Al Barsha" : "Business name, e.g. Chai Spot"}
-        className="w-64 rounded-full border border-line bg-card px-4 py-1.5 text-[15px] focus:border-ink focus:outline-none" />
+      <input value={text} onChange={(e) => setText(e.target.value)} aria-label="Search businesses and areas"
+        placeholder="A name, a type or an area: Chai Spot, burger, barsha, cafés in JLT"
+        className="w-full max-w-md rounded-full border border-line bg-card px-4 py-1.5 text-[15px] focus:border-ink focus:outline-none" />
       <Button type="submit" className="!px-4 !py-1.5 text-[14px]">Search</Button>
       <div role="group" aria-label="Type of business" className="flex flex-wrap gap-1.5">
         {CATEGORIES.map(([id, label]) => (
-          <button key={id || "all"} type="button" aria-pressed={category === id} onClick={() => { setCategory(id); run(mode, text, id); }}
+          <button key={id || "all"} type="button" aria-pressed={category === id} onClick={() => { setCategory(id); run(text, id); }}
             className={`rounded-full px-3 py-1 text-[13px] ${category === id ? "bg-ink text-paper" : "border border-line text-ink-soft hover:text-ink"}`}>{label}</button>
         ))}
       </div>
     </form>
   );
 
-  const others = (res?.places || []).filter((p) => p !== picked);
-
+  const list = (res?.places || []).filter((p) => p !== picked);
+  const kind = PLURAL[category || res?.category || ""] || "places";
+  const heading = res?.area ? `${res.places.length} ${kind} in ${res.area.name}` : picked ? "Related places" : `${res?.places.length || 0} results for "${query}"`;
 
   return (
     <div>
       {controls}
       <ErrorNote>{error}</ErrorNote>
       <div className="mt-10">
-        {!res && !error && <p className="text-[17px] text-ink-soft">Searching…</p>}
+        {!res && !error && <p className="text-[17px] text-ink-soft">Searching OpenStreetMap… this usually takes a second or two.</p>}
 
         {res && picked && (
           <PlaceDetails p={picked} dbAvailable={dbAvailable} autoReviews={autoReviews} business={business} aiEnabled={aiEnabled} />
         )}
 
-        {res && mode === "name" && !picked && (
+        {res && !res.places.length && !error && (
           <section className="max-w-3xl">
-            <h1 className="text-[40px] font-semibold leading-[1.05]">{text}</h1>
+            <h1 className="text-[40px] font-semibold leading-[1.05]">{query}</h1>
             <p className="mt-3 max-w-[60ch] text-[17px] text-ink-soft">
-              OpenStreetMap doesn't list a {SINGULAR[category] || "business"} called "{text}" in the UAE. Check the spelling, try "All types", or find it on Google Maps.
+              Nothing on OpenStreetMap matches "{query}"{category ? ` as a ${SINGULAR[category]}` : ""}. Check the spelling, try "All types", try a nearby area, or look on Google Maps.
             </p>
-            <a href={googleMaps(`${text} Dubai`)} target="_blank" rel="noreferrer" className={`${linkButton} mt-6`}>Find it on Google Maps<span className="sr-only"> (opens a new tab)</span></a>
+            <a href={googleMaps(`${query} Dubai`)} target="_blank" rel="noreferrer" className={`${linkButton} mt-6`}>Look on Google Maps<span className="sr-only"> (opens a new tab)</span></a>
           </section>
         )}
 
-        {res && mode === "name" && picked && others.length > 0 && (
-          <section className="mt-12">
-            <button onClick={() => setShowOthers(!showOthers)} aria-expanded={showOthers} className="text-[15px] text-ink-soft underline underline-offset-4 hover:text-ink">
-              {showOthers ? "Hide other matches" : `Not this one? ${others.length} other match${others.length > 1 ? "es" : ""}`}
-            </button>
-            {showOthers && (
-              <ul className="mt-3 divide-y divide-line border-y border-line">
-                {others.map((x) => (
-                  <li key={x.id}>
-                    <button onClick={() => open(x)} className="flex w-full flex-wrap items-baseline justify-between gap-x-6 gap-y-1 py-3 text-left hover:text-sea">
-                      <span className="text-[16px] font-medium">{x.name}</span><span className="text-[14px] text-ink-soft">{x.address}</span>
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </section>
-        )}
-
-        {res && mode === "area" && (
-          <section className={picked ? "mt-14" : ""} aria-labelledby="area-title">
-            <h2 id="area-title" className={picked ? "text-[26px] font-semibold" : "text-[40px] font-semibold leading-[1.05]"}>
-              {res.places.length} {PLURAL[category] || "places"} in {res.area?.name || text}
-            </h2>
-            {!res.area && <p className="mt-3 text-[17px] text-ink-soft">Couldn't find an area called "{text}" in the UAE. Try a nearby landmark or district name.</p>}
-            {res.area && !res.places.length && <p className="mt-3 text-[17px] text-ink-soft">No {PLURAL[category] || "places"} with names are on the map there yet. Try another type or a nearby area.</p>}
+        {res && list.length > 0 && (
+          <section className={picked ? "mt-14" : ""} aria-labelledby="results-title">
+            <h2 id="results-title" className={picked ? "text-[26px] font-semibold" : "text-[40px] font-semibold leading-[1.05]"}>{heading}</h2>
             <ul className="mt-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-              {res.places.map((x) => (
+              {list.map((x) => (
                 <li key={x.id}>
-                  <button onClick={() => open(x)} aria-current={picked?.id === x.id ? "true" : undefined}
-                    className={`h-full w-full rounded-xl border px-4 py-3 text-left hover:border-ink ${picked?.id === x.id ? "border-sea" : "border-line"} bg-card`}>
+                  <button onClick={() => open(x)}
+                    className="h-full w-full rounded-xl border border-line bg-card px-4 py-3 text-left hover:border-ink">
                     <span className="block text-[16px] font-medium">{x.name}</span>
                     <span className="block text-[13px] capitalize text-ink-soft">{[x.kind, x.cuisine].filter(Boolean).join(", ")}</span>
                     {x.address && <span className="mt-1 block truncate text-[13px] text-ink-soft">{x.address}</span>}

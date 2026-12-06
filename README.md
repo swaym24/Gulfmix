@@ -134,7 +134,11 @@ Note: SerpApi collects public Google reviews; check Google's terms before using 
 **Sign in with Google** (free): Google Cloud console > APIs & Services > Credentials > Create credentials > OAuth client ID >
 Web application. Add `http://localhost:5173` and your Render site under *Authorised JavaScript origins*. Put the client ID in
 `backend/.env` as `GOOGLE_CLIENT_ID` and in `frontend/.env.local` as `VITE_GOOGLE_CLIENT_ID` (and both on Render).
-The owner invites staff by email; they sign in with Google and join the same company. Removing someone changes the
+**Sign in with an emailed code**: people type their email and get a 6-digit code (valid 10 minutes, one use, 5 wrong tries
+lock it, one code a minute). Set `SMTP_*` in `backend/.env` (Gmail with an app password works). Without SMTP settings the
+code is printed in the backend terminal, which is fine on your laptop. Google and email sign-in with the same address are one account.
+
+The owner invites staff by email; they sign in (Google or emailed code) and join the same company. Removing someone changes the
 company's private code so their old copy stops working. People can still try GulfMix without an account.
 
 ## Sales next to reviews (Sales tab)
@@ -143,6 +147,7 @@ Put a business's sales next to its reviews: weekly sales as a line, % negative r
 which branch to act on first, and a 12-month and 2-year revenue estimate. Money shows in AED, USD or INR.
 
 **Getting sales in**
+0. **Type in a day's sales** (small shops without a till that exports): date, amount, optional orders and type. Same day again replaces it.
 1. **Upload a CSV** from any POS (Foodics, Square, Lightspeed, Excel). It needs a date and a sales column; branch,
    orders and channel (dine-in, delivery) are optional. Daily totals or a list of single orders both work.
 2. **Connect Foodics** (optional): the restaurant signs in once and daily sales sync by themselves. Email Foodics
@@ -159,6 +164,29 @@ which branch to act on first, and a 12-month and 2-year revenue estimate. Money 
 - USD uses the fixed peg (3.6725 AED); INR uses the daily European Central Bank rate from frankfurter.app.
 
 Review dates are kept from Google reviews, Google Takeout and CSV files with a date column, so trends line up with sales.
+
+## The machine-learning models
+
+| Model | What it does | Method | Notebook |
+|---|---|---|---|
+| Sentiment | negative / neutral / positive in English, Arabic, Arabizi, mixed | fine-tuned XLM-RoBERTa, ONNX | `GulfMix.ipynb` |
+| Review topics | food, delivery, price, staff, service, app, network, cleanliness, waiting time | hashed char n-gram TF-IDF + logistic regression | `GulfMix_Topics.ipynb` |
+| Sales forecast | next two years, weekly, with a range | LightGBM quantile models + UAE calendar (Ramadan, Eid, paydays) | `GulfMix_Sales_ML.ipynb` |
+| Growth pace | "if sales keep this pace" from 3+ weeks | damped Theil-Sen trend / year-on-year | `GulfMix_Sales_ML.ipynb` |
+| What complaints cost | % sales per +10 points of complaints by topic, what-if | daily regression with branch and calendar controls, block bootstrap | `GulfMix_Sales_ML.ipynb` |
+| Unusual days | anomaly detection on daily sales | out-of-fold LightGBM + robust z-scores | `GulfMix_Sales_ML.ipynb` |
+| No-show risk | chance each booking won't turn up, with reasons | LightGBM classifier + SHAP, time-split evaluation | `GulfMix_NoShow.ipynb` |
+
+Each model is trained per business on its own data where possible, tested on data it hasn't seen, and only used when it
+beats a simple rule. Insights > Models shows each one's status and accuracy for the current company.
+The topic model is optional: run `GulfMix_Topics.ipynb`, which uploads `topic_model.npz` to the Hugging Face repo in
+`MODEL_ID`; the backend loads it at start (or set `TOPIC_MODEL_PATH`). It's only used if it beat the keyword rules on
+human-written reviews.
+
+## Appointments (salons, clinics, spas, hotels)
+Tick "We take appointments or bookings" in company setup to get the Appointments tab. Bookings come from an export
+of your booking app (CSV: date, time, status, client, service, staff, branch, price, booked on), or staff typing each
+day's counts. Client phones and emails are hashed before saving.
 
 ## Data and credits
 

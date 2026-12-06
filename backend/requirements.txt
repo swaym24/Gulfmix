@@ -9,3 +9,5 @@ tokenizers
 huggingface_hub
 sqlalchemy>=2
 psycopg[binary]
+lightgbm>=4.3
+hijridate>=2.5

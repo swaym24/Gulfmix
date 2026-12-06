@@ -4,11 +4,14 @@ Built-in story (so the insights have something real to find):
 - busy winter, quiet summer, busier weekends, steady growth
 - JLT had three weeks of delivery problems: more delivery complaints, fewer delivery orders
 - Dubai Marina slipped in the last 6 weeks: slow-service complaints on weekends and lower weekend sales
+- Ramadan moves sales from dine-in to delivery (iftar orders), Eid days are busy, and month-end paydays lift sales
 Clearly labelled as sample data in the app, and removable with one click.
 """
 import math
 import random
 from datetime import date, timedelta
+
+from . import uae_calendar
 
 BRANCHES = {"JLT": {"dine-in": 4200, "delivery": 2600}, "Dubai Marina": {"dine-in": 5200, "delivery": 3000}}
 TICKET = {"dine-in": 85, "delivery": 62}
@@ -42,6 +45,8 @@ def build(end: date = None, seed: int = 7):
     monday = start + timedelta(days=(7 - start.weekday()) % 7)
     delivery_trouble = {monday + timedelta(weeks=w) for w in (int(weeks * 0.28), int(weeks * 0.55), int(weeks * 0.82))}
     marina_slip = end - timedelta(days=42)
+    # two one-off days for the unusual-day detector: a big catering order at JLT, a kitchen problem at Marina
+    one_offs = {(end - timedelta(days=19), "JLT"): 1.9, (end - timedelta(days=66), "Dubai Marina"): 0.35}
 
     sales, reviews = [], {b: [] for b in BRANCHES}
     pool = [(t, s) for t, s, w in BASELINE for _ in range(w)]
@@ -51,28 +56,38 @@ def build(end: date = None, seed: int = 7):
         season = 1 + 0.13 * math.cos(2 * math.pi * (d.timetuple().tm_yday - 20) / 365)
         growth = math.exp(0.09 * i / 365)
         weekend = d.weekday() in (5, 6)
+        cal = uae_calendar.features(d)
         wk_start = d - timedelta(days=d.weekday())
         for b, base in BRANCHES.items():
             trouble = b == "JLT" and any(ws <= d < ws + timedelta(days=7) for ws in delivery_trouble)
             slipping = b == "Dubai Marina" and d >= marina_slip
-            service_complaint_day = slipping and weekend and rng.random() < 0.75
+            service_complaint_day = slipping and rng.random() < (0.75 if weekend else 0.35)
             for ch, amount in base.items():
                 v = amount * season * growth * rng.lognormvariate(0, 0.08)
                 if weekend:
                     v *= 1.18 if ch == "dine-in" else 1.10
+                if cal["ramadan"]:
+                    v *= 0.72 if ch == "dine-in" else 1.25
+                if cal["eid"]:
+                    v *= 1.35
+                if cal["payday"]:
+                    v *= 1.07
                 if trouble and ch == "delivery":
                     v *= 0.80
                 if slipping:
                     v *= 0.93
                 if service_complaint_day and ch == "dine-in":
-                    v *= 0.84
+                    v *= 0.84 if weekend else 0.92
+                v *= one_offs.get((d, b), 1.0)
                 sales.append({"day": d, "branch": b, "channel": ch, "amount": round(v, 2), "orders": max(1, round(v / TICKET[ch]))})
             n = sum(rng.random() < 0.45 for _ in range(2))
             day_reviews = [rng.choice(pool) for _ in range(n)]
             if trouble:
-                day_reviews += [("delivery", "negative")] * (1 if rng.random() < 0.8 else 0)
+                day_reviews += [("delivery", "negative")] * ((rng.random() < 0.8) + (rng.random() < 0.5))
             if service_complaint_day:
                 day_reviews += [("service", "negative")]
+            if one_offs.get((d, b), 1) < 1:
+                day_reviews += [("food", "negative")] * 2
             for topic, sentiment in day_reviews:
                 reviews[b].append((rng.choice(REVIEWS[(topic, sentiment)]), d, topic))
         d += timedelta(days=1)

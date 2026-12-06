@@ -37,6 +37,20 @@ services:
         sync: false
       - key: GOOGLE_CLIENT_ID       # Sign in with Google (same value as VITE_GOOGLE_CLIENT_ID below)
         sync: false
+      - key: BREVO_API_KEY          # sign-in codes by email (Render's free plan blocks SMTP, so use Brevo's API)
+        sync: false
+      - key: EMAIL_FROM             # a sender email you verified in Brevo
+        sync: false
+      - key: SMTP_HOST              # SMTP only works on a paid Render plan
+        sync: false
+      - key: SMTP_PORT
+        value: "587"
+      - key: SMTP_USER
+        sync: false
+      - key: SMTP_PASSWORD          # Gmail app password, never your normal password
+        sync: false
+      - key: SMTP_FROM
+        sync: false
 
   # Website (React, static files)
   - type: web

@@ -104,7 +104,7 @@ export default function Report({ company, dbAvailable, aiEnabled, go }) {
           </div>
         </div>
       </section>
-      {rep.sample && <p className="mt-4 text-[14px] text-ink-soft">Sample data for a made-up café. Remove it on the Sales tab.</p>}
+      {rep.sample && <p className="mt-4 text-[14px] text-ink-soft">Sample data for a made-up café. Remove it under Insights, Your sales.</p>}
       <ErrorNote>{error}</ErrorNote>
 
       <dl className="mt-8 grid gap-x-8 gap-y-6 border-y border-line py-6 sm:grid-cols-2 lg:grid-cols-4">

@@ -203,3 +203,147 @@ async def in_area(area: str, category: str = "", limit: int = 60) -> dict:
     result = {"area": {"name": a.get("name") or a.get("display_name", "").split(",")[0], "lat": lat, "lon": lon}, "places": places}
     _cache[ck] = (time.time(), result)
     return result
+
+
+# ---------- Google-style search: one word, everything related ----------
+
+OVERPASS_SERVERS = ["https://overpass-api.de/api/interpreter", "https://overpass.kumi.systems/api/interpreter",
+                    "https://overpass.private.coffee/api/interpreter"]
+DUBAI = (24.79, 54.89, 25.36, 55.58)                    # south, west, north, east: Dubai and its edges
+AREA_TYPES = {"suburb", "neighbourhood", "quarter", "city_district", "residential", "district", "town", "village",
+              "city", "borough", "hamlet", "island", "commercial"}
+KEYWORD_CATEGORY = [
+    ("food", r"caf[eé]|coffee|restaurant|food|karak|tea|shawarma|burger|pizza|bakery|biryani|grill|sushi|juice|dessert|eat"),
+    ("clothing", r"cloth|fashion|boutique|shoe|abaya|jewel|wear|tailor|kandura"),
+    ("hotels", r"hotel|resort|hostel|stay"),
+    ("services", r"salon|spa|barber|clinic|dent|laundry|gym|beauty|car wash|pharmacy|nail"),
+    ("shops", r"shop|store|supermarket|market|mall|electronic|perfume|grocery|mobile"),
+]
+
+
+def _keyword_category(q: str) -> str:
+    import re
+    for cat, pat in KEYWORD_CATEGORY:
+        if re.search(pat, q, re.I):
+            return cat
+    return ""
+
+
+def _safe(q: str) -> str:
+    import re
+    return re.sub(r"[^\w\s؀-ۿ'-]", "", q).strip()[:40]
+
+
+async def _overpass(client, query: str) -> list:
+    """Asks every free Overpass server at once and takes the first good answer (one busy server no longer slows search)."""
+    async def one(url):
+        r = await client.post(url, data={"data": query}, timeout=18)
+        if r.status_code != 200:
+            raise RuntimeError(f"{url} answered {r.status_code}")
+        return r.json().get("elements", [])
+    tasks = [asyncio.create_task(one(u)) for u in OVERPASS_SERVERS]
+    last_error = None
+    try:
+        for fut in asyncio.as_completed(tasks):
+            try:
+                return await fut
+            except Exception as e:
+                last_error = e
+    finally:
+        for t in tasks:
+            t.cancel()
+    raise RuntimeError(str(last_error) or "no map server answered")
+
+
+async def _nominatim(client, q: str, limit: int = 20, dubai_first: bool = True) -> list:
+    params = {"q": q, "countrycodes": "ae", "format": "jsonv2", "limit": limit, "addressdetails": 1, "extratags": 1,
+              "namedetails": 1, "accept-language": "en"}
+    if dubai_first:
+        params["viewbox"] = f"{DUBAI[1]},{DUBAI[2]},{DUBAI[3]},{DUBAI[0]}"      # prefer Dubai, still allow elsewhere
+    r = await _polite_get(client, NOMINATIM, params=params)
+    return r.json() if r.status_code == 200 else []
+
+
+def _is_area(a: dict) -> bool:
+    kind = (a.get("addresstype") or a.get("type") or "").lower()
+    return kind in AREA_TYPES or a.get("category") in ("place", "boundary")
+
+
+async def _find_area(client, q: str):
+    """'barsha' -> Al Barsha. At most two quick lookups."""
+    tries = [f"{q}, Dubai"] + ([f"Al {q}, Dubai"] if not q.lower().startswith("al ") else [])
+    for t in tries:
+        for a in await _nominatim(client, t, 3):
+            if _is_area(a):
+                return a
+    return None
+
+
+def _rank(p: dict, q: str) -> tuple:
+    n, ql = p["name"].lower(), q.lower()
+    return (0 if n == ql else 1 if n.startswith(ql) else 2 if ql in n else 3,
+            (p["lat"] - 25.2) ** 2 + (p["lon"] - 55.27) ** 2)
+
+
+async def smart(q: str, category: str = "") -> dict:
+    """One search box like Google: business names, types of place and areas, all at once."""
+    q = " ".join(q.split())[:80]
+    ck = f"smart|{q.lower()}|{category}"
+    hit = _cache.get(ck)
+    if hit and time.time() - hit[0] < CACHE_SECONDS:
+        return hit[1]
+
+    import re
+    m = re.match(r"^(.*?)\s+(?:in|near|at|around)\s+(.+)$", q, re.I)
+    what, where = (m.group(1), m.group(2)) if m else (q, "")
+    cat = category or _keyword_category(what)
+    word = _safe(what)
+
+    found, area = [], None
+    async with httpx.AsyncClient(timeout=15, headers={"User-Agent": USER_AGENT}) as client:
+        if where:
+            area = await _find_area(client, where)
+        else:
+            # one quick lookup answers most searches: names ("chai spot"), types ("burger", "cafes") and areas ("barsha")
+            raw = await _nominatim(client, what if "dubai" in what.lower() else f"{what} Dubai", 30)
+            areas = [a for a in raw if _is_area(a)]
+            if areas and word.lower() in (areas[0].get("name") or "").lower():
+                area = areas[0]
+            else:
+                found = [_clean(p) for p in raw if not _is_area(p)]
+                if not found:                                  # nothing near Dubai: try the whole UAE
+                    found = [_clean(p) for p in await _nominatim(client, what, 15, dubai_first=False) if not _is_area(p)]
+        if area:                                               # everything of the type (or with the name) in the area
+            south, north, west, east = (float(x) for x in area["boundingbox"])
+            lat, lon = float(area["lat"]), float(area["lon"])
+            if north - south > 0.06 or east - west > 0.06:
+                south, north, west, east = lat - 0.027, lat + 0.027, lon - 0.03, lon + 0.03
+            box = f"({south},{west},{north},{east})"
+            parts = []
+            if where and word and not cat:                     # "karak in jlt": names and cuisines with the word
+                rx = word.replace("'", "")
+                parts += [f'nwr["name"~"{rx}",i]["name"]{box};', f'nwr["cuisine"~"{rx}",i]["name"]{box};']
+            else:
+                for c in ([cat] if cat in CATEGORIES else list(CATEGORIES)):
+                    for k, values in CATEGORIES[c].items():
+                        if k != "label":
+                            parts.append(f'nwr["{k}"~"^({"|".join(values)})$"]["name"]{box};')
+            els = await _overpass(client, f"[out:json][timeout:15];({''.join(parts)});out center tags 80;")
+            found = [_from_overpass(el) for el in els]
+
+    seen, out = set(), []
+    for p in found:
+        if not p.get("name"):
+            continue
+        k = (p["name"].lower(), round(p["lat"], 3), round(p["lon"], 3))
+        if k in seen or (cat and p.get("category") and p["category"] != cat):
+            continue
+        seen.add(k)
+        out.append(p)
+    out.sort(key=lambda p: _rank(p, word or q))
+    found = out
+    result = {"query": q, "area": ({"name": area.get("name") or area.get("display_name", "").split(",")[0],
+                                    "lat": float(area["lat"]), "lon": float(area["lon"])} if area else None),
+              "category": cat, "places": found[:60]}
+    _cache[ck] = (time.time(), result)
+    return result

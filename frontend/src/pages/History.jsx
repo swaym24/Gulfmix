@@ -74,8 +74,8 @@ export default function History({ dbAvailable, autoReviews, openBusiness, busine
   if (!dbAvailable) {
     return (
       <section className="max-w-3xl">
-        <h1 className="text-[40px] font-semibold leading-[1.02] sm:text-[52px]">History</h1>
-        <p className="mt-3 text-[17px] text-ink-soft">History needs the database. Check that the backend is running and DATABASE_URL is set, then refresh.</p>
+        <h1 className="text-[40px] font-semibold leading-[1.02] sm:text-[52px]">Competitors</h1>
+        <p className="mt-3 text-[17px] text-ink-soft">Competitors need the database. Check that the backend is running and DATABASE_URL is set, then refresh.</p>
       </section>
     );
   }
@@ -140,7 +140,7 @@ export default function History({ dbAvailable, autoReviews, openBusiness, busine
   return (
     <div>
       <section className="max-w-3xl">
-        <h1 className="text-[40px] font-semibold leading-[1.02] sm:text-[52px]">History</h1>
+        <h1 className="text-[40px] font-semibold leading-[1.02] sm:text-[52px]">Competitors</h1>
         <p className="mt-3 max-w-[60ch] text-[17px] text-ink-soft">
           Businesses you looked up and reviews you saved. Tick businesses to compare them with yours.
         </p>
@@ -309,7 +309,7 @@ export default function History({ dbAvailable, autoReviews, openBusiness, busine
           </div>
         ) : (
           <div className="flex flex-wrap items-center gap-2">
-            <span>History on another device? Paste your code:</span>
+            <span>Your searches on another device? Paste your code:</span>
             <input value={code} onChange={(e) => setCode(e.target.value)} aria-label="Your private code"
               className="w-56 rounded-full border border-line bg-card px-3 py-1 text-ink focus:border-ink focus:outline-none" />
             <Button variant="quiet" className={small} onClick={join} disabled={!code.trim()}>Open</Button>

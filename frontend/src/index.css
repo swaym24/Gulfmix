@@ -66,3 +66,11 @@ h1, h2, h3, .font-display { font-family: var(--font-display); letter-spacing: 0.
 @keyframes caret { 50% { opacity: 0; } }
 .caret { display: inline-block; width: 2px; height: 1.1em; background: var(--color-ink); vertical-align: -0.15em; margin-left: 2px; animation: caret 1s steps(1) infinite; }
 @media (prefers-reduced-motion: reduce) { .caret { animation: none; } }
+
+/* demo tour: the part of the page the tour is talking about */
+.tour-spot {
+  outline: 2px solid var(--color-sea);
+  outline-offset: 10px;
+  border-radius: 6px;
+  scroll-margin-top: 90px;
+}

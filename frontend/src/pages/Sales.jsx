@@ -4,6 +4,8 @@ import { Button, ErrorNote } from "../components/ui";
 import SalesChart from "../components/SalesChart";
 import InstantAnalysis from "../components/InstantAnalysis";
 import AskSales from "../components/AskSales";
+import ManualSales from "../components/ManualSales";
+import MLInsights from "../components/MLInsights";
 
 const CURRENCIES = ["AED", "USD", "INR"];
 const STATUS = {
@@ -21,7 +23,7 @@ function downloadTemplate() {
 
 const signed = (v, unit = "%") => (v == null ? "—" : `${v > 0 ? "+" : v < 0 ? "−" : ""}${Math.abs(v)}${unit}`);
 
-export default function Sales({ dbAvailable, business, autoReviews, aiEnabled, foodicsNotice }) {
+export default function Sales({ dbAvailable, company, business, autoReviews, aiEnabled, foodicsNotice }) {
   const [currency, setCurrency] = useState(() => loadPref("gulfmix.currency", "AED"));
   const [fileCurrency, setFileCurrency] = useState("AED");
   const [data, setData] = useState(null);
@@ -30,6 +32,7 @@ export default function Sales({ dbAvailable, business, autoReviews, aiEnabled, f
   const [note, setNote] = useState("");
   const [explain, setExplain] = useState("");
   const [branchReviews, setBranchReviews] = useState(null);
+  const [typing, setTyping] = useState(false);
   const fileRef = useRef(null);
   const synced = useRef(false);
 
@@ -143,6 +146,7 @@ export default function Sales({ dbAvailable, business, autoReviews, aiEnabled, f
             </div>
           </section>
         </div>
+        <div className="mt-4"><ManualSales company={company} onSaved={() => load()} /></div>
         <p className="mt-5 text-[15px] text-ink-soft">
           Just looking?{" "}
           <button onClick={sample} disabled={!!busy} className="underline underline-offset-4 hover:text-ink">
@@ -170,6 +174,12 @@ export default function Sales({ dbAvailable, business, autoReviews, aiEnabled, f
         {currencyPicker}
       </section>
 
+      {data.sources?.includes("manual") && (
+        <section aria-label="Add a day's sales" className="mt-6 rounded-2xl border border-line bg-card px-6 py-4">
+          <h2 className="text-[18px] font-semibold">Add a day's sales</h2>
+          <ManualSales company={company} compact onSaved={() => load()} />
+        </section>
+      )}
       {data.sample && (
         <p className="mt-5 rounded-xl border border-date/50 bg-date/10 px-4 py-3 text-[15px]">
           This is sample data for a made-up two-branch café, so you can see how it works.{" "}
@@ -219,6 +229,50 @@ export default function Sales({ dbAvailable, business, autoReviews, aiEnabled, f
           {f.note ? ` ${f.note}` : ""} Estimates, not promises: "likely" means 8 in 10 simulated futures land in that range.
         </p>
       )}
+      {f?.available && f.ml && (
+        <p className="mt-2 max-w-[90ch] text-[13px] text-ink-soft">
+          {f.ml.used ? (
+            <>
+              <span className="font-medium text-ink">Machine-learning forecast.</span>{" "}
+              {f.ml.shape_only ? "The week-by-week line" : "These estimates"} come from GulfMix's model, trained on your {f.ml.days_used} days of sales
+              {f.ml.accuracy ? ` and tested on your last ${f.ml.accuracy.weeks_tested} weeks: it was off by ${f.ml.accuracy.ml_error}% a week, against ${f.ml.accuracy.simple_error}% for the simple method` : ""}.
+              {f.ml.drivers?.length ? ` What moves your sales most: ${f.ml.drivers.join(", ")}.` : ""}
+              {f.ml.shape_only ? " With about a year of sales, the yearly totals still come from the simple method, which was more reliable that far ahead." : ""}
+            </>
+          ) : f.ml.reason ? `Machine-learning forecast not used: ${f.ml.reason}` : null}
+        </p>
+      )}
+
+      {data.pace?.available && (
+        <section aria-labelledby="pace-title" className="mt-12">
+          <h2 id="pace-title" className="text-[26px] font-semibold">If sales keep this pace</h2>
+          <p className="mt-2 max-w-[75ch] text-[15px] text-ink-soft">
+            A scenario, not a promise: sales {data.pace.growth_per_month >= 0 ? "grow" : "shrink"} about {Math.abs(data.pace.growth_per_month)}% a month,
+            based on {data.pace.basis}.{data.pace.confidence === "low" ? " With only a few weeks of sales this is a rough guide." : ""}
+          </p>
+          <dl className="mt-5 grid gap-x-8 gap-y-4 sm:grid-cols-4">
+            {[["Next month", data.pace.next_month], ["Next 3 months", data.pace.next_3_months], ["Next 6 months", data.pace.next_6_months],
+              ["Next 12 months", data.pace.next_12_months.expected]].map(([label, v]) => (
+              <div key={label}>
+                <dt className="text-[14px] text-ink-soft">{label}</dt>
+                <dd className="mt-1 font-display text-[28px] font-semibold leading-none">{compact(v)}</dd>
+              </div>
+            ))}
+          </dl>
+          <div className="mt-5 flex h-24 items-end gap-1.5" aria-hidden>
+            {data.pace.monthly.map((m) => {
+              const top = Math.max(...data.pace.monthly.map((x) => x.amount)) || 1;
+              return <div key={m.month} title={`${new Date(m.month + "T00:00:00").toLocaleDateString(undefined, { month: "short", year: "numeric" })}: ${money(m.amount)}`}
+                className="flex-1 rounded-t bg-sea/50" style={{ height: `${Math.max(4, (m.amount / top) * 100)}%` }} />;
+            })}
+          </div>
+          <div className="mt-1 flex justify-between text-[12px] text-ink-soft">
+            <span>{new Date(data.pace.monthly[0].month + "T00:00:00").toLocaleDateString(undefined, { month: "short", year: "2-digit" })}</span>
+            <span>{new Date(data.pace.monthly[11].month + "T00:00:00").toLocaleDateString(undefined, { month: "short", year: "2-digit" })}</span>
+          </div>
+          <p className="mt-2 text-[13px] text-ink-soft">Range for the next 12 months: {compact(data.pace.next_12_months.low)} to {compact(data.pace.next_12_months.high)}.</p>
+        </section>
+      )}
 
       <section aria-labelledby="chart-title" className="mt-12">
         <h2 id="chart-title" className="text-[26px] font-semibold">Sales and complaints, week by week</h2>
@@ -242,6 +296,8 @@ export default function Sales({ dbAvailable, business, autoReviews, aiEnabled, f
           {explain && <div className="mt-4 whitespace-pre-wrap rounded-2xl border border-line bg-card px-5 py-4 text-[15px] leading-relaxed">{explain}</div>}
         </div>
       </section>
+
+      <MLInsights currency={currency} money={money} compact={compact} />
 
       <div className="mt-12 max-w-3xl"><AskSales currency={currency} aiEnabled={aiEnabled} /></div>
 
@@ -316,7 +372,13 @@ export default function Sales({ dbAvailable, business, autoReviews, aiEnabled, f
         </label>
         {data.foodics?.available && !data.foodics.connected && <Button variant="quiet" className="!px-4 !py-1.5 text-[14px]" onClick={connectFoodics}>Connect Foodics</Button>}
         {data.foodics?.connected && <Button variant="quiet" className="!px-4 !py-1.5 text-[14px]" onClick={() => run("sync", () => api.foodicsSync())}>Sync Foodics now</Button>}
+        {!data.sources?.includes("manual") && (
+          <Button variant="quiet" className="!px-4 !py-1.5 text-[14px]" onClick={() => setTyping(!typing)} aria-expanded={typing}>
+            {typing ? "Close" : "Type in a day's sales"}
+          </Button>
+        )}
         <Button variant="quiet" className="!px-4 !py-1.5 text-[14px]" onClick={clear}>Remove all sales</Button>
+        {typing && <div className="w-full"><ManualSales company={company} compact onSaved={() => load()} /></div>}
       </section>
     </div>
   );

@@ -43,7 +43,7 @@ export async function ensureWorkspace(business = "") {
 
 export const api = {
   health: () => request("/health"),
-  places: (q, category = "", mode = "name") =>
+  places: (q, category = "", mode = "smart") =>
     request(`/places?${new URLSearchParams({ q, category, mode })}`),
   analyze: (text) => request("/analyze", json({ text })),
   // save = true sends the workspace code, so the results are stored in history
@@ -70,6 +70,9 @@ export const api = {
   fetchAndAnalyze: (name, address = "", mine = false, branch = "") => request("/reviews/fetch-and-analyze", json({ name, address, mine, branch })),
   // accounts and company
   googleSignIn: (credential) => request("/auth/google", json({ credential })),
+  emailStart: (email) => request("/auth/email/start", json({ email }, "POST", false)),
+  emailVerify: (email, code) => request("/auth/email/verify", json({ email, code })),
+  salesManual: (row) => request("/sales/manual", json(row)),
   me: () => request("/auth/me", { headers: keyHeader() }),
   logout: () => request("/auth/logout", { method: "POST", headers: keyHeader(false) }),
   company: () => request("/company", { headers: keyHeader() }),
@@ -96,6 +99,18 @@ export const api = {
   salesSample: () => request("/sales/sample", { method: "POST", headers: keyHeader() }),
   salesClear: () => request("/sales", { method: "DELETE", headers: keyHeader() }),
   salesExplain: (currency = "AED") => request("/ai/sales-explain", json({ currency })),
+  demo: () => request("/demo", { method: "POST" }),
+  salesML: (currency = "AED") => request(`/sales/ml?currency=${currency}`, { headers: keyHeader() }),
+  // appointments
+  bookingsDashboard: (currency = "AED") => request(`/bookings/dashboard?currency=${currency}`, { headers: keyHeader() }),
+  bookingsUpload: (file) => {
+    const form = new FormData();
+    form.append("file", file);
+    return request("/bookings/upload", { method: "POST", body: form, headers: keyHeader() });
+  },
+  bookingsDay: (payload) => request("/bookings/day", json(payload)),
+  bookingsSample: () => request("/bookings/sample", { method: "POST", headers: keyHeader() }),
+  bookingsClear: () => request("/bookings", { method: "DELETE", headers: keyHeader() }),
   foodicsConnect: () => request("/integrations/foodics/connect", { method: "POST", headers: keyHeader() }),
   foodicsSync: () => request("/integrations/foodics/sync", { method: "POST", headers: keyHeader() }),
   foodicsDisconnect: () => request("/integrations/foodics", { method: "DELETE", headers: keyHeader() }),

@@ -14,7 +14,7 @@ function downloadTemplate() {
 }
 
 /** Your own company's reviews only: Google plus any other platform you upload, with replied / not replied. */
-export default function Reviews({ company, dbAvailable, autoReviews, aiEnabled }) {
+export default function Reviews({ company, dbAvailable, autoReviews, aiEnabled, go, lookUp }) {
   const [data, setData] = useState(null);
   const [error, setError] = useState("");
   const [note, setNote] = useState("");
@@ -24,6 +24,7 @@ export default function Reviews({ company, dbAvailable, autoReviews, aiEnabled }
   const [branch, setBranch] = useState(company?.branches?.[0]?.name || "");
   const [pasted, setPasted] = useState("");
   const [dragging, setDragging] = useState(false);
+  const [tryName, setTryName] = useState("");
   const fileRef = useRef(null);
   const branches = company?.branches || [];
 
@@ -31,7 +32,7 @@ export default function Reviews({ company, dbAvailable, autoReviews, aiEnabled }
     if (!getWorkspaceKey()) { setData({ total: 0, rows: [] }); return; }
     api.myReviews().then(setData).catch((e) => setError(e.message));
   };
-  useEffect(() => { if (dbAvailable) load(); }, [dbAvailable]);   // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (dbAvailable && company?.setup_done) load(); }, [dbAvailable, company?.setup_done]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   async function save(makeRequest) {
     setBusy(true); setError(""); setNote("");
@@ -52,6 +53,26 @@ export default function Reviews({ company, dbAvailable, autoReviews, aiEnabled }
   }
 
   if (!dbAvailable) return <p className="text-[17px] text-ink-soft">Your reviews need the database. Check that the backend is running.</p>;
+  if (!company?.setup_done) {
+    return (
+      <section className="max-w-3xl">
+        <h1 className="text-[40px] font-semibold leading-[1.02] sm:text-[52px]">Your reviews</h1>
+        <p className="mt-3 max-w-[60ch] text-[17px] text-ink-soft">
+          This page shows only your own company's reviews, so it stays empty until your company is set up.
+        </p>
+        <Button className="mt-6" onClick={() => go("setup")}>Set up my company</Button>
+        <form className="mt-10 border-t border-line pt-6" onSubmit={(e) => { e.preventDefault(); if (tryName.trim().length > 1) lookUp(tryName.trim()); }}>
+          <label htmlFor="try-name" className="text-[18px] font-semibold">Just trying GulfMix?</label>
+          <p className="mt-1 text-[15px] text-ink-soft">Search your favourite food place and see what its customers say.</p>
+          <div className="mt-3 flex flex-wrap gap-2">
+            <input id="try-name" value={tryName} onChange={(e) => setTryName(e.target.value)} placeholder="e.g. Chai Spot, or shawarma in Al Barsha"
+              className="w-full max-w-sm rounded-full border border-line bg-card px-4 py-2 text-[15px] focus:border-ink focus:outline-none" />
+            <Button type="submit" variant="quiet">Search</Button>
+          </div>
+        </form>
+      </section>
+    );
+  }
   if (!data) return <p className="text-[17px] text-ink-soft">Loading your reviews…</p>;
 
   const branchPicker = branches.length > 1 && (
@@ -69,7 +90,7 @@ export default function Reviews({ company, dbAvailable, autoReviews, aiEnabled }
         <div>
           <h1 className="text-[40px] font-semibold leading-[1.02] sm:text-[52px]">Your reviews</h1>
           <p className="mt-2 text-[15px] text-ink-soft">
-            {data.total ? `${data.total} reviews of ${company?.name || "your company"}` : "Only your own company's reviews. Competitors are in History."}
+            {data.total ? `${data.total} reviews of ${company?.name || "your company"}` : "Only your own company's reviews. Competitors are under Insights."}
             {data.replied_counts ? `, ${data.replied_counts.replied} replied` : ""}
           </p>
         </div>

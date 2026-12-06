@@ -11,7 +11,7 @@ const daysAgo = (n) => new Date(Date.now() - n * 86400000).toISOString().slice(0
 const negShare = (rows) => (rows.length ? Math.round((rows.filter((r) => r.sentiment === "negative").length / rows.length) * 100) : null);
 
 /** Your company at a glance. New companies see what to set up first. */
-export default function Overview({ company, dbAvailable, autoReviews, aiEnabled, signInReady, user, go, onStartSetup }) {
+export default function Overview({ company, dbAvailable, autoReviews, aiEnabled, signInReady, user, go, onStartSetup, onDemo, demoBusy }) {
   const [reviews, setReviews] = useState(null);
   const [sales, setSales] = useState(null);
   const [error, setError] = useState("");
@@ -64,9 +64,11 @@ export default function Overview({ company, dbAvailable, autoReviews, aiEnabled,
         </p>
         <div className="mt-8 flex flex-wrap items-center gap-3">
           <Button onClick={onStartSetup}>Set up my company</Button>
-          {!user && signInReady && <Button variant="quiet" onClick={() => go("account")}>Sign in with Google</Button>}
+          {!user && <Button variant="quiet" onClick={onDemo} disabled={demoBusy}>{demoBusy ? "Opening the demo… (a few seconds)" : "Try the demo"}</Button>}
         </div>
-        <p className="mt-4 text-[14px] text-ink-soft">Setup takes about two minutes. {user ? "" : "No account needed to try it."}</p>
+        <p className="mt-4 text-[14px] text-ink-soft">
+          {user ? "Setup takes about two minutes." : "Setup starts with signing in and takes about two minutes. The demo needs no account: a café and salon with sample sales, reviews and bookings, and a short guided tour."}
+        </p>
       </div>
     );
   }
@@ -161,7 +163,7 @@ export default function Overview({ company, dbAvailable, autoReviews, aiEnabled,
         <section aria-labelledby="ov-sales-title" className="mt-12">
           <div className="flex flex-wrap items-baseline justify-between gap-3">
             <h2 id="ov-sales-title" className="text-[26px] font-semibold">{withReviews ? "Sales and complaints" : "Sales"}</h2>
-            <button onClick={() => go("sales")} className="text-[15px] text-ink-soft underline underline-offset-4 hover:text-ink">Open Sales</button>
+            <button onClick={() => go("sales")} className="text-[15px] text-ink-soft underline underline-offset-4 hover:text-ink">Open your sales</button>
           </div>
           <div className="mt-4"><SalesChart series={sales.series.slice(-26)} forecast={[]} money={money} compact={compact} /></div>
           {sales.insights.length > 0 && (

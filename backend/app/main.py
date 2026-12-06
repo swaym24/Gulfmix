@@ -26,7 +26,8 @@ from . import model as model_mod  # noqa: E402
 from . import places  # noqa: E402
 from . import google_reviews  # noqa: E402
 from . import fx, foodics, sales, sample_data  # noqa: E402
-from . import auth  # noqa: E402
+from . import anomalies, bookings_io, complaint_cost, noshow, sample_bookings  # noqa: E402
+from . import auth, mailer  # noqa: E402
 from .text_utils import detect_style, tokens_with_script  # noqa: E402
 
 app = FastAPI(title="GulfMix Sentiment API", version="1.0")
@@ -37,6 +38,8 @@ app.add_middleware(
 )
 
 MODEL, DEMO = model_mod.load_model()
+from . import topic_model as _tm  # noqa: E402
+_tm.get()                           # load the trained topic model (if there is one) at start, not on the first request
 try:
     db.init()
     DB_OK = True
@@ -85,11 +88,17 @@ def _result(text, probs, topic):
             "style": detect_style(text), "topic": topic}
 
 
+def _topic_info():
+    from . import topic_model
+    m = topic_model.get()
+    return m.info if m else None
+
+
 @app.get("/health")
 def health():
     return {"status": "ok", "model": MODEL.name, "demo_mode": DEMO, "ai_enabled": ai.ai_enabled(),
-            "database": db.kind() if DB_OK else None, "auto_reviews": google_reviews.enabled(), "foodics": foodics.enabled(),
-            "google_sign_in": auth.enabled()}
+            "database": db.kind() if DB_OK else None, "topic_model": _topic_info(), "auto_reviews": google_reviews.enabled(), "foodics": foodics.enabled(),
+            "google_sign_in": auth.enabled(), "email_codes_sent": mailer.enabled()}
 
 
 @app.post("/analyze")
@@ -386,7 +395,7 @@ class TranslateIn(BaseModel):
 
 
 @app.get("/places")
-async def find_places(q: str, category: str = "", mode: str = "name"):
+async def find_places(q: str, category: str = "", mode: str = "smart"):
     """Real business details (address, phone, hours, map) from OpenStreetMap.
 
     mode=name: a business name, best match first. mode=area: places in an area (e.g. JLT), optionally one type.
@@ -394,6 +403,10 @@ async def find_places(q: str, category: str = "", mode: str = "name"):
     if len(q.strip()) < 2:
         raise HTTPException(400, "Type at least 2 letters.")
     try:
+        if mode == "smart":
+            got = await places.smart(q, category)
+            return {**got, "mode": "smart", "attribution": places.ATTRIBUTION,
+                    "categories": {k: v["label"] for k, v in places.CATEGORIES.items()}}
         if mode == "area":
             got = await places.in_area(q, category)
             return {"query": q.strip(), "mode": "area", "area": got["area"], "places": got["places"],
@@ -401,7 +414,7 @@ async def find_places(q: str, category: str = "", mode: str = "name"):
         results = await places.search(q, category=category)
     except Exception as e:
         print("Place search failed:", e)
-        raise HTTPException(502, "Couldn't reach OpenStreetMap just now. Try again in a minute.")
+        raise HTTPException(502, "The free map servers are busy right now. Try again in a minute.")
     return {"query": q.strip(), "mode": "name", "places": results, "attribution": places.ATTRIBUTION,
             "categories": {k: v["label"] for k, v in places.CATEGORIES.items()}}
 
@@ -448,7 +461,8 @@ async def ai_summary(body: SummaryIn):
 def _convert(obj, rate):
     """Converts every money field in the dashboard from AED to the chosen currency."""
     money = {"amount", "total", "last_12_months", "avg_week", "last_4_weeks", "expected", "low", "high",
-             "last_week_total", "last_year_total", "avg_ticket", "avg_ticket_last_week", "year_to_date", "next_week_estimate"}
+             "last_week_total", "last_year_total", "avg_ticket", "avg_ticket_last_week", "year_to_date", "next_week_estimate",
+             "next_month", "next_3_months", "next_6_months", "cost_per_year", "expected_amount", "actual_amount", "annual_sales"}
     if isinstance(obj, dict):
         return {k: (round(v * rate, 2) if k in money and isinstance(v, (int, float)) else _convert(v, rate)) for k, v in obj.items()}
     if isinstance(obj, list):
@@ -496,6 +510,7 @@ async def sales_dashboard(currency: str = "AED", x_workspace_key: Optional[str] 
     data.update(currency=currency.upper() if currency.upper() in r["rates"] else "AED", rate=rate,
                 inr_live=r["inr_live"], business=ws.get("business", ""),
                 sample=bool(rows) and all(x["source"] == "sample" for x in rows),
+                sources=sorted({x["source"] for x in rows}),
                 foodics={"available": foodics.enabled(), "connected": bool(conn),
                          "last_sync": conn["last_sync"].isoformat() if conn and conn.get("last_sync") else None})
     return data
@@ -509,6 +524,21 @@ def sales_clear(x_workspace_key: Optional[str] = Header(default=None)):
         if u["label"].startswith("Sample reviews"):
             db.delete_upload(ws["id"], u["id"])
     return {"deleted": n}
+
+
+@app.post("/demo")
+async def start_demo():
+    """A ready-made demo company (two-branch Dubai café and salon) with sample sales, reviews and appointments,
+    so visitors can try every page without signing in. Each visitor gets their own copy."""
+    _need_db()
+    ws = db.create_workspace("Demo: Karak & Co.")
+    w = db.get_workspace(ws["key"])
+    db.update_company(w["id"], name="Demo: Karak & Co.", business_type="restaurant", currency="AED", bookings=True,
+                      branches=[{"name": "JLT", "area": "Cluster D, JLT"}, {"name": "Dubai Marina", "area": "Marina Walk"}],
+                      review_sources=["google", "apps"], setup_done=True)
+    await sales_sample(ws["key"])
+    bookings_sample(ws["key"])
+    return {"workspace_key": ws["key"], "company": db.company(db.get_workspace(ws["key"]))}
 
 
 @app.post("/sales/sample")
@@ -530,6 +560,123 @@ async def sales_sample(x_workspace_key: Optional[str] = Header(default=None)):
                        for (t, d, topic), p in zip(items, probs)]
         db.save_upload(ws["id"], f"Sample reviews ({branch})", _summarise(result_rows), "", branch)
     return {"ok": True, "days": len({r["day"] for r in rows}), "reviews": sum(len(v) for v in by_branch.values())}
+
+
+_ml_cache: dict = {}
+
+
+def _cached(kind, ws_id, rows, fn):
+    """Models are retrained only when the data changes (new rows, a new last day or a new total)."""
+    key = (kind, ws_id, len(rows), str(max((r.get("day") or r.get("start") for r in rows), default="")),
+           round(sum(float(r.get("amount") or 0) for r in rows), 2), sum(r.get("status") == "no_show" for r in rows))
+    if key not in _ml_cache:
+        if len(_ml_cache) > 200:
+            _ml_cache.clear()
+        _ml_cache[key] = fn()
+    return _ml_cache[key]
+
+
+@app.get("/sales/ml")
+async def sales_ml(currency: str = "AED", x_workspace_key: Optional[str] = Header(default=None)):
+    """The heavier machine-learning views: what complaints cost, and unusual days."""
+    ws = _need_ws(x_workspace_key)
+    rows = db.sales_rows(ws["id"])
+    if not rows:
+        return {"has_sales": False}
+    reviews = db.my_dated_reviews(ws["id"], ws.get("business", ""))
+    last = max(r["day"] for r in rows)
+    annual = sum(r["amount"] for r in rows if (last - r["day"]).days < 365)
+    rv_sig = len(reviews)
+    def run():
+        out = {"complaints": complaint_cost.estimate(rows, reviews, annual_sales=annual)}
+        try:
+            out["unusual"] = anomalies.find(rows, reviews)
+        except Exception as e:                       # never break the page because one model failed
+            print("Unusual-day model failed:", e)
+            out["unusual"] = {"available": False, "reason": "The unusual-day model couldn't run on this data."}
+        return out
+    data = _cached(f"sales-ml-{rv_sig}", ws["id"], rows, run)
+    r = fx.rates()
+    rate = r["rates"].get(currency.upper(), 1.0)
+    return {**_convert(data, rate), "has_sales": True, "currency": currency.upper() if currency.upper() in r["rates"] else "AED"}
+
+
+# ---------- Appointments ----------
+
+@app.post("/bookings/upload")
+async def bookings_upload(file: UploadFile = File(...), x_workspace_key: Optional[str] = Header(default=None)):
+    """An appointments export from a booking app: one row per appointment with a date and a status."""
+    ws = _need_ws(x_workspace_key)
+    if (file.filename or "").lower().endswith((".xlsx", ".xls")):
+        raise HTTPException(400, "Save the sheet as CSV first: in Excel, File > Save As > CSV UTF-8.")
+    raw = (await file.read()).decode("utf-8-sig", errors="ignore")
+    try:
+        got = bookings_io.parse(raw, date.today())
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    saved = db.upsert_bookings(ws["id"], got["rows"], "upload")
+    days = sorted(r["start"].date() for r in got["rows"])
+    return {**saved, "skipped": got["skipped"], "columns": got["columns"], "first_day": days[0].isoformat(),
+            "last_day": days[-1].isoformat()}
+
+
+class BookingDayIn(BaseModel):
+    day: str
+    branch: str = Field("", max_length=120)
+    completed: int = Field(0, ge=0, le=2000)
+    no_show: int = Field(0, ge=0, le=2000)
+    cancelled: int = Field(0, ge=0, le=2000)
+
+
+@app.post("/bookings/day")
+def bookings_day(body: BookingDayIn, x_workspace_key: Optional[str] = Header(default=None)):
+    ws = _need_ws(x_workspace_key)
+    d = _parse_day(body.day)
+    if not d:
+        raise HTTPException(400, "Choose a date.")
+    if d > date.today():
+        raise HTTPException(400, "That day hasn't happened yet.")
+    n = db.replace_day_bookings(ws["id"], d, body.branch.strip(), {"completed": body.completed, "no_show": body.no_show,
+                                                                     "cancelled": body.cancelled})
+    return {"saved": n, "day": d.isoformat()}
+
+
+@app.post("/bookings/sample")
+def bookings_sample(x_workspace_key: Optional[str] = Header(default=None)):
+    ws = _need_ws(x_workspace_key)
+    db.clear_bookings(ws["id"])
+    rows = sample_bookings.build()
+    for r in rows:
+        r["customer"] = noshow.customer_key(r["customer"])
+    return db.upsert_bookings(ws["id"], rows, "sample")
+
+
+@app.delete("/bookings")
+def bookings_clear(x_workspace_key: Optional[str] = Header(default=None)):
+    ws = _need_ws(x_workspace_key)
+    return {"deleted": db.clear_bookings(ws["id"])}
+
+
+@app.get("/bookings/dashboard")
+def bookings_dashboard(currency: str = "AED", x_workspace_key: Optional[str] = Header(default=None)):
+    ws = _need_ws(x_workspace_key)
+    rows = db.booking_rows(ws["id"])
+    if not rows:
+        return {"has_bookings": False}
+    today = date.today()
+    data = {"has_bookings": True, "summary": noshow.summary(rows, today),
+            "forecast": noshow.bookings_forecast(rows, today),
+            "model": _cached("noshow", ws["id"], rows, lambda: noshow.analyse(rows, today)),
+            "sample": all(r["source"] == "sample" for r in rows), "sources": sorted({r["source"] for r in rows})}
+    r = fx.rates()
+    rate = r["rates"].get(currency.upper(), 1.0)
+    for w in ("last_30", "before"):
+        data["summary"][w]["lost"] = round(data["summary"][w]["lost"] * rate, 2)
+    if data["model"].get("upcoming"):
+        data["model"] = {**data["model"], "upcoming": [{**u, "price": round(u["price"] * rate, 2) if u.get("price") else None}
+                                                      for u in data["model"]["upcoming"]]}
+    data["currency"] = currency.upper() if currency.upper() in r["rates"] else "AED"
+    return data
 
 
 class ExplainIn(BaseModel):
@@ -650,14 +797,20 @@ async def auth_google(body: GoogleIn, x_workspace_key: Optional[str] = Header(de
     except auth.AuthError as e:
         raise HTTPException(401, str(e))
     user = db.upsert_user(info["sub"], info["email"], info["name"], info["picture"])
+    return _signed_in(user, x_workspace_key)
+
+
+def _signed_in(user, x_workspace_key):
+    """After any sign-in: join a company that invited you, keep this browser's trial data, or start a new company."""
     joined = None
     for ws_id in db.take_invites(user["email"]):
         db.add_member(ws_id, user["id"], "staff")
         joined = joined or ws_id
     if not db.memberships(user["id"]):
         trial = db.get_workspace(x_workspace_key or "") if x_workspace_key else None
-        if trial and db.member_count(trial["id"]) == 0:
-            db.add_member(trial["id"], user["id"], "owner")          # keep what they tried before signing in
+        is_demo = bool(trial) and (trial.get("business") or "").startswith("Demo:")    # never keep demo data as your company
+        if trial and not is_demo and db.member_count(trial["id"]) == 0:
+            db.add_member(trial["id"], user["id"], "owner")
             joined = trial["id"]
         else:
             ws = db.create_workspace("")
@@ -666,6 +819,58 @@ async def auth_google(body: GoogleIn, x_workspace_key: Optional[str] = Header(de
             joined = new["id"]
     token = db.new_session(user["id"])
     return {"session": token, **_me_payload(user, joined)}
+
+
+class EmailIn(BaseModel):
+    email: str = Field(..., min_length=5, max_length=200)
+
+
+class CodeIn(BaseModel):
+    email: str = Field(..., min_length=5, max_length=200)
+    code: str = Field(..., min_length=6, max_length=6)
+
+
+def _clean_email(e: str) -> str:
+    import re
+    e = e.strip().lower()
+    if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[a-z]{2,}", e):
+        raise HTTPException(400, "That doesn't look like an email address.")
+    return e
+
+
+@app.post("/auth/email/start")
+def email_start(body: EmailIn):
+    """Emails a 6-digit code. One code a minute and five an hour per email, so nobody can flood an inbox."""
+    _need_db()
+    email = _clean_email(body.email)
+    if db.codes_sent_recently(email, 1):
+        raise HTTPException(429, "A code was just sent. Wait a minute before asking for another.")
+    if len(db.codes_sent_recently(email, 60)) >= 5:
+        raise HTTPException(429, "Too many codes for this email. Try again in an hour.")
+    import secrets
+    code = f"{secrets.randbelow(1_000_000):06d}"
+    db.save_code(email, code)
+    try:
+        sent = mailer.send_code(email, code)
+    except Exception as e:
+        print("Sending the code failed:", e)
+        raise HTTPException(502, mailer.explain(e))
+    return {"sent": sent, "email": email}
+
+
+@app.post("/auth/email/verify")
+def email_verify(body: CodeIn, x_workspace_key: Optional[str] = Header(default=None)):
+    _need_db()
+    email = _clean_email(body.email)
+    result = db.check_code(email, body.code)
+    if result == "wrong":
+        raise HTTPException(400, "That code isn't right. Check the email and try again.")
+    if result == "locked":
+        raise HTTPException(429, "Too many wrong tries. Ask for a new code.")
+    if result == "expired":
+        raise HTTPException(400, "That code has expired. Ask for a new one.")
+    user = db.upsert_user(f"email:{email}", email, "", "")
+    return _signed_in(user, x_workspace_key)
 
 
 @app.get("/auth/me")
@@ -699,6 +904,7 @@ class CompanyIn(BaseModel):
     branches: Optional[List[dict]] = None
     review_sources: Optional[List[str]] = None
     setup_done: Optional[bool] = None
+    bookings: Optional[bool] = None
 
 
 BUSINESS_TYPES = {"restaurant", "retail", "clothing", "hotel", "services", "private"}
@@ -719,10 +925,14 @@ def patch_company(body: CompanyIn, x_workspace_key: Optional[str] = Header(defau
         if db.role_of(ws["id"], user["id"]) != "owner":
             raise HTTPException(403, "Only the company owner can change these settings.")
     fields = {k: v for k, v in body.dict().items() if v is not None}
+    if fields.get("setup_done") and not db.member_count(ws["id"]):
+        raise HTTPException(401, "Sign in to set up your company. It keeps your data safe and on every device.")
     if "business_type" in fields and fields["business_type"] not in BUSINESS_TYPES:
         raise HTTPException(400, "Unknown business type.")
     if "currency" in fields and fields["currency"].upper() not in ("AED", "USD", "INR"):
         raise HTTPException(400, "Choose AED, USD or INR.")
+    if fields.get("setup_done") and not ws.get("setup_done"):
+        db.park_test_reviews(ws["id"])
     db.update_company(ws["id"], **fields)
     return db.company(db.get_workspace_by_id(ws["id"]))
 
@@ -885,3 +1095,29 @@ async def ai_sales_ask(body: AskIn, x_workspace_key: Optional[str] = Header(defa
         return {"text": await ai.answer_sales_question(body.question.strip(), facts, ws.get("business", ""), body.currency.upper())}
     except RuntimeError as e:
         raise HTTPException(503, str(e))
+
+
+class ManualSaleIn(BaseModel):
+    day: str
+    amount: float = Field(..., ge=0, le=100_000_000)
+    branch: str = Field("", max_length=120)
+    channel: str = Field("", max_length=40)
+    orders: Optional[int] = Field(None, ge=0, le=1_000_000)
+    currency: str = "AED"
+
+
+@app.post("/sales/manual")
+def sales_manual(body: ManualSaleIn, x_workspace_key: Optional[str] = Header(default=None)):
+    """For small shops without a till that exports: type one day's sales. Saving the same day again replaces it."""
+    ws = _need_ws(x_workspace_key)
+    day = _parse_day(body.day)
+    if not day:
+        raise HTTPException(400, "Choose a date.")
+    if day > date.today():
+        raise HTTPException(400, "That date is in the future.")
+    rate = fx.rates()["rates"].get(body.currency.upper())
+    if not rate:
+        raise HTTPException(400, "Choose AED, USD or INR.")
+    db.upsert_sales(ws["id"], [{"day": day, "branch": body.branch.strip(), "channel": sales._channel(body.channel),
+                                "amount": body.amount / rate, "orders": body.orders}], "manual")
+    return {"saved": True, "day": day.isoformat()}

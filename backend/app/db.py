@@ -11,7 +11,7 @@ Only someone with that key can read or delete that business's saved reviews.
 from typing import Optional
 import os
 import secrets
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import (Column, Date, DateTime, Float, ForeignKey, Integer, MetaData, String, Table, Text, UniqueConstraint,
                         create_engine, delete, func, insert, select)
@@ -29,6 +29,7 @@ workspaces = Table(
     Column("branches", Text, nullable=False, default="[]"),          # JSON list of {"name", "area"}
     Column("review_sources", Text, nullable=False, default="[]"),    # JSON list, e.g. ["google", "upload"]
     Column("setup_done", Integer, nullable=False, default=0),
+    Column("bookings", Integer, nullable=False, default=0),          # 1 = takes appointments or bookings
 )
 users = Table(
     "users", meta,
@@ -54,6 +55,15 @@ invites = Table(
     Column("workspace_id", Integer, ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False, index=True),
     Column("email", String(200), nullable=False, index=True),
     Column("created_at", DateTime(timezone=True), nullable=False),
+)
+email_codes = Table(
+    "email_codes", meta,
+    Column("id", Integer, primary_key=True),
+    Column("email", String(200), nullable=False, index=True),
+    Column("code_hash", String(64), nullable=False),            # only a hash of the 6-digit code is stored
+    Column("attempts", Integer, nullable=False, default=0),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+    Column("expires_at", DateTime(timezone=True), nullable=False),
 )
 sessions = Table(
     "sessions", meta,
@@ -98,6 +108,22 @@ sales = Table(
     Column("orders", Integer, nullable=True),
     Column("source", String(40), nullable=False, default="upload"),
     UniqueConstraint("workspace_id", "day", "branch", "channel", name="uq_sales_day"),
+)
+bookings = Table(
+    "bookings", meta,
+    Column("id", Integer, primary_key=True),
+    Column("workspace_id", Integer, ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False, index=True),
+    Column("fingerprint", String(32), nullable=False),           # same appointment uploaded twice = same fingerprint
+    Column("start_at", DateTime, nullable=False),                 # local time of the appointment
+    Column("booked_at", DateTime, nullable=True),                 # when it was booked, if the export has it
+    Column("status", String(20), nullable=False),                 # completed, no_show, cancelled, booked
+    Column("service", String(80), nullable=False, default=""),
+    Column("staff", String(80), nullable=False, default=""),
+    Column("branch", String(120), nullable=False, default=""),
+    Column("customer", String(16), nullable=False, default=""),   # a hash, never the name or phone number
+    Column("price", Float, nullable=True),
+    Column("source", String(20), nullable=False, default="upload"),   # upload, manual, sample
+    UniqueConstraint("workspace_id", "fingerprint", name="uq_booking"),
 )
 integrations = Table(
     "integrations", meta,
@@ -160,7 +186,7 @@ def init():
     wcols = {c["name"] for c in inspect(engine).get_columns("workspaces")}
     adds = {"business_type": "VARCHAR(40) NOT NULL DEFAULT ''", "currency": "VARCHAR(3) NOT NULL DEFAULT 'AED'",
             "branches": "TEXT NOT NULL DEFAULT '[]'", "review_sources": "TEXT NOT NULL DEFAULT '[]'",
-            "setup_done": "INTEGER NOT NULL DEFAULT 0"}
+            "setup_done": "INTEGER NOT NULL DEFAULT 0", "bookings": "INTEGER NOT NULL DEFAULT 0"}
     with engine.begin() as c:
         for col, ddl in adds.items():
             if col not in wcols:
@@ -342,10 +368,13 @@ def upsert_sales(ws_id: int, rows: list, source: str = "upload") -> int:
     """Save daily sales. A row for the same day, branch and channel replaces the old one, so re-uploading is safe."""
     if not rows:
         return 0
+    from sqlalchemy import tuple_
+    keys = list({(r["day"], r["branch"][:120], r["channel"][:40]) for r in rows})
     with engine.begin() as c:
-        for r in rows:
-            c.execute(delete(sales).where(sales.c.workspace_id == ws_id, sales.c.day == r["day"],
-                                          sales.c.branch == r["branch"], sales.c.channel == r["channel"]))
+        # one delete per 500 rows instead of one per row: a remote database (Neon) answers in seconds, not minutes
+        for i in range(0, len(keys), 500):
+            c.execute(delete(sales).where(sales.c.workspace_id == ws_id,
+                                          tuple_(sales.c.day, sales.c.branch, sales.c.channel).in_(keys[i:i + 500])))
         c.execute(insert(sales), [{"workspace_id": ws_id, "day": r["day"], "branch": r["branch"][:120],
                                    "channel": r["channel"][:40], "amount": float(r["amount"]),
                                    "orders": r.get("orders"), "source": source} for r in rows])
@@ -362,6 +391,68 @@ def sales_rows(ws_id: int) -> list:
 def clear_sales(ws_id: int) -> int:
     with engine.begin() as c:
         return c.execute(delete(sales).where(sales.c.workspace_id == ws_id)).rowcount
+
+
+def _fingerprint(r: dict, source: str) -> str:
+    import hashlib
+    key = "|".join(str(r.get(k) or "") for k in ("start", "customer", "service", "staff", "branch"))
+    return hashlib.md5(f"{source}|{key}|{r.get('n', '')}".encode()).hexdigest()
+
+
+def upsert_bookings(ws_id: int, rows: list, source: str = "upload") -> dict:
+    """Save appointments. The same appointment uploaded again updates its status (booked -> completed)."""
+    if not rows:
+        return {"added": 0, "updated": 0}
+    seen, fresh = {}, []
+    for r in rows:
+        f = _fingerprint(r, source)
+        if f in seen:                                 # two identical rows in one file: keep both, as different slots
+            seen[f] += 1; f = _fingerprint({**r, "n": seen[f]}, source)
+        else:
+            seen[f] = 0
+        fresh.append((f, r))
+    with engine.begin() as c:
+        have = {x[0] for x in c.execute(select(bookings.c.fingerprint).where(bookings.c.workspace_id == ws_id))}
+        new = [{"workspace_id": ws_id, "fingerprint": f, "start_at": r["start"], "booked_at": r.get("booked"),
+                "status": r["status"], "service": (r.get("service") or "")[:80], "staff": (r.get("staff") or "")[:80],
+                "branch": (r.get("branch") or "")[:120], "customer": (r.get("customer") or "")[:16], "price": r.get("price"),
+                "source": source} for f, r in fresh if f not in have]
+        if new:
+            c.execute(insert(bookings), new)
+        updated = 0
+        for f, r in fresh:
+            if f in have:
+                updated += c.execute(bookings.update().where(bookings.c.workspace_id == ws_id, bookings.c.fingerprint == f)
+                                     .values(status=r["status"], price=r.get("price"))).rowcount
+    return {"added": len(new), "updated": updated}
+
+
+def replace_day_bookings(ws_id: int, day, branch: str, counts: dict) -> int:
+    """For staff who count by hand: one day's appointments as numbers (completed, no-shows, cancelled)."""
+    from datetime import datetime as _dt
+    start = _dt(day.year, day.month, day.day)
+    with engine.begin() as c:
+        c.execute(delete(bookings).where(bookings.c.workspace_id == ws_id, bookings.c.source == "manual",
+                                         bookings.c.branch == branch, bookings.c.start_at >= start,
+                                         bookings.c.start_at < start + timedelta(days=1)))
+    rows = [{"start": start, "status": st, "branch": branch, "n": i} for st, k in counts.items() for i in range(int(k))]
+    for i, r in enumerate(rows):
+        r["n"] = f"{r['status']}{i}"
+    return upsert_bookings(ws_id, rows, "manual")["added"]
+
+
+def booking_rows(ws_id: int) -> list:
+    with engine.connect() as c:
+        rows = c.execute(select(bookings.c.start_at, bookings.c.booked_at, bookings.c.status, bookings.c.service,
+                                bookings.c.staff, bookings.c.branch, bookings.c.customer, bookings.c.price, bookings.c.source)
+                         .where(bookings.c.workspace_id == ws_id).order_by(bookings.c.start_at)).all()
+    return [{"start": r[0], "booked": r[1], "status": r[2], "service": r[3], "staff": r[4], "branch": r[5],
+             "customer": r[6], "price": r[7], "source": r[8]} for r in rows]
+
+
+def clear_bookings(ws_id: int) -> int:
+    with engine.begin() as c:
+        return c.execute(delete(bookings).where(bookings.c.workspace_id == ws_id)).rowcount
 
 
 def my_dated_reviews(ws_id: int, my_name: str = "") -> list:
@@ -424,7 +515,8 @@ def company(ws: dict) -> dict:
     import json as _json
     return {"name": ws.get("business", ""), "business_type": ws.get("business_type") or "",
             "currency": ws.get("currency") or "AED", "branches": _json.loads(ws.get("branches") or "[]"),
-            "review_sources": _json.loads(ws.get("review_sources") or "[]"), "setup_done": bool(ws.get("setup_done"))}
+            "review_sources": _json.loads(ws.get("review_sources") or "[]"), "setup_done": bool(ws.get("setup_done")),
+            "bookings": bool(ws.get("bookings"))}
 
 
 def update_company(ws_id: int, **fields):
@@ -444,9 +536,19 @@ def update_company(ws_id: int, **fields):
         vals["review_sources"] = _json.dumps([str(x)[:30] for x in fields["review_sources"]][:10])
     if "setup_done" in fields:
         vals["setup_done"] = int(bool(fields["setup_done"]))
+    if "bookings" in fields:
+        vals["bookings"] = int(bool(fields["bookings"]))
     if vals:
         with engine.begin() as c:
             c.execute(workspaces.update().where(workspaces.c.id == ws_id).values(**vals))
+
+
+def park_test_reviews(ws_id: int) -> int:
+    """Reviews saved before the company was set up were tests, not the company's own: file them under "Test reviews"."""
+    with engine.begin() as c:
+        r = c.execute(uploads.update().where(uploads.c.workspace_id == ws_id, uploads.c.owner == "",
+                                             ~uploads.c.label.like("Sample%")).values(owner="Test reviews"))
+        return r.rowcount or 0
 
 
 def get_workspace_by_id(ws_id: int):
@@ -490,8 +592,20 @@ def my_reviews(ws_id: int, my_name: str = "") -> list:
 # ---------- people: Google sign-in, staff, sessions ----------
 
 def upsert_user(sub: str, email: str, name: str = "", picture: str = "") -> dict:
+    """One person per email, whether they sign in with Google or with an emailed code."""
+    email = email.strip().lower()
     with engine.begin() as c:
         row = c.execute(select(users).where(users.c.google_sub == sub)).mappings().first()
+        if not row:
+            row = c.execute(select(users).where(func.lower(users.c.email) == email)).mappings().first()
+            if row and sub.startswith("email:"):
+                sub = row["google_sub"]                      # keep their Google link
+            if row and not sub.startswith("email:") and row["google_sub"].startswith("email:"):
+                c.execute(users.update().where(users.c.id == row["id"]).values(google_sub=sub))
+        if row and not name:
+            name = row["name"]
+        if row and not picture:
+            picture = row["picture"]
         if row:
             c.execute(users.update().where(users.c.id == row["id"]).values(email=email, name=name[:200], picture=picture[:500]))
             uid = row["id"]
@@ -603,3 +717,44 @@ def set_replied(ws_id: int, review_id: int, replied: bool) -> bool:
         n = c.execute(reviews.update().where(reviews.c.id == review_id, reviews.c.upload_id.in_(
             select(uploads.c.id).where(uploads.c.workspace_id == ws_id))).values(replied=int(replied))).rowcount
     return n > 0
+
+
+# ---------- sign in with an emailed code ----------
+
+def _aware(dt):
+    return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+
+
+def codes_sent_recently(email: str, minutes: int) -> list:
+    from datetime import timedelta as _td
+    with engine.connect() as c:
+        rows = c.execute(select(email_codes.c.created_at).where(email_codes.c.email == email.lower())
+                         .order_by(email_codes.c.created_at.desc())).all()
+    since = _now() - _td(minutes=minutes)
+    return [_aware(r[0]) for r in rows if _aware(r[0]) > since]
+
+
+def save_code(email: str, code: str, minutes: int = 10):
+    from datetime import timedelta as _td
+    email = email.lower()
+    with engine.begin() as c:
+        c.execute(delete(email_codes).where(email_codes.c.expires_at < _now()))
+        c.execute(insert(email_codes).values(email=email, code_hash=_hash(f"{email}:{code}"), attempts=0,
+                                             created_at=_now(), expires_at=_now() + _td(minutes=minutes)))
+
+
+def check_code(email: str, code: str) -> str:
+    """'ok', 'wrong', 'expired' or 'locked'. A code works once; 5 wrong tries lock it."""
+    email = email.lower()
+    with engine.begin() as c:
+        row = c.execute(select(email_codes).where(email_codes.c.email == email)
+                        .order_by(email_codes.c.created_at.desc())).mappings().first()
+        if not row or _aware(row["expires_at"]) < _now():
+            return "expired"
+        if row["attempts"] >= 5:
+            return "locked"
+        if row["code_hash"] != _hash(f"{email}:{code.strip()}"):
+            c.execute(email_codes.update().where(email_codes.c.id == row["id"]).values(attempts=row["attempts"] + 1))
+            return "locked" if row["attempts"] + 1 >= 5 else "wrong"
+        c.execute(delete(email_codes).where(email_codes.c.email == email))
+    return "ok"

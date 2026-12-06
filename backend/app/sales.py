@@ -167,10 +167,12 @@ def dashboard(sales: list, reviews: list, today: Optional[date] = None) -> dict:
     }
 
     forecast = _forecast([wk[w]["amount"] for w in complete], complete)
+    forecast = _with_ml(forecast, sales, reviews, complete)
     insights = _insights(complete, wk, rv, sales, reviews, channels, kpis)
     branch_rows = _branches(sales, reviews, branches, last)
     return {"has_sales": True, "branches": branches, "channels": channels, "kpis": kpis, "series": series,
-            "forecast": forecast, "insights": insights, "branch_table": branch_rows}
+            "forecast": forecast, "pace": pace([wk[w]["amount"] for w in complete], complete),
+            "insights": insights, "branch_table": branch_rows}
 
 
 def _round(x, n=1):
@@ -248,7 +250,107 @@ def _forecast(y: list, weeks: list) -> dict:
                        for k, v in zip(h[:26], central[:26])]}
 
 
+def _with_ml(fc: dict, sales: list, reviews: list, complete: list) -> dict:
+    """Use the machine-learning forecast when it beat the simple method on the business's own last 8 weeks."""
+    if not fc.get("available"):
+        return fc
+    try:
+        from . import forecast_ml
+        # without a year-on-year comparison, the trend can't fully tell growth from seasons (Dubai's summer dip looks
+        # like decline), so the ML part uses half of it, capped at +/-10% a year, and its calendar features do the rest
+        g = fc["growth_per_year"] if fc.get("method") == "year_on_year" else max(-10.0, min(10.0, fc["growth_per_year"] / 2))
+        ml = forecast_ml.forecast(sales, reviews, g, complete[-1])
+    except Exception as e:                     # never let the ML step break the dashboard
+        print("ML forecast skipped:", e)
+        return fc
+    if not ml:
+        return {**fc, "ml": {"used": False, "reason": "needs about 4 months of daily sales"}}
+    acc = ml.get("accuracy")
+    info = {"accuracy": acc, "drivers": ml["drivers"], "days_used": ml["days_used"]}
+    if not acc or acc["ml_error"] >= acc["simple_error"]:
+        return {**fc, "ml": {"used": False, **info, "reason": "the simple method was as accurate on your recent weeks"}}
+
+    def scaled(stat, value):
+        lo = stat["low"] / stat["expected"] if stat["expected"] else 0.9
+        hi = stat["high"] / stat["expected"] if stat["expected"] else 1.1
+        widen = math.exp(1.28 * ml["daily_spread"] / math.sqrt(52))          # the model's own week-to-week wobble
+        return {"expected": round(value, 2), "low": round(value * lo / widen, 2), "high": round(value * hi * widen, 2)}
+
+    if fc.get("method") != "year_on_year":
+        # under ~14 months, yearly totals depend mostly on growth, which needs a year-on-year comparison:
+        # keep the statistical totals, and use the ML for the week-by-week shape (holidays, Ramadan, paydays)
+        ratio = fc["next_12_months"]["expected"] / ml["y1"] if ml["y1"] else 1.0
+        weekly = [{"week": w["week"], "amount": round(w["amount"] * ratio, 2)} for w in ml["weekly"]] or fc["weekly"]
+        return {**fc, "weekly": weekly, "ml": {"used": True, "shape_only": True, **info}}
+    return {**fc, "method": "ml", "next_12_months": scaled(fc["next_12_months"], ml["y1"]),
+            "year_2": scaled(fc["year_2"], ml["y2"]), "weekly": ml["weekly"] or fc["weekly"],
+            "ml": {"used": True, **info}}
+
+
 # ---------- insights in plain words ----------
+
+DAMP = 0.3
+
+
+def pace(y: list, weeks: list) -> dict:
+    """If sales keep growing (or shrinking) at the pace of recent weeks, where do they get to?
+
+    Works from 3 full weeks, so even a small shop that typed in a few weeks gets an answer.
+    With a year and more, the pace is this year vs the same weeks last year, applied to last year's months (keeps seasons).
+    Otherwise it's a robust (Theil-Sen) trend through the last weeks, on a log scale so growth compounds.
+    """
+    n = len(y)
+    if n < 3:
+        return {"available": False, "reason": f"Needs at least 3 full weeks of sales. You have {n}."}
+    y = np.asarray(y, float)
+    months = []
+    start = weeks[-1] + timedelta(days=7)
+    if n >= 56:                                   # up to 13 recent weeks against the same weeks a year earlier (keeps seasons)
+        k = min(13, n - 52)
+        recent, year_ago = y[-k:].sum(), y[-52 - k:-52].sum()
+        g = recent / year_ago - 1 if year_ago > 0 else 0.0
+        g = float(np.clip(g, -0.5, 1.0))
+        by_week = dict(zip(weeks, y))
+        for m in range(12):
+            wk = [start + timedelta(days=7 * k) for k in range(52) if (start + timedelta(days=7 * k)).month == (start.month + m - 1) % 12 + 1]
+            wk = [w for w in wk if (w - start).days < 366]
+            base = sum(by_week.get(w - timedelta(days=364), y[-52:].mean()) for w in wk)
+            months.append(float(base * (1 + g)))
+        per_month = (1 + g) ** (1 / 12) - 1
+        lo_g, hi_g = g - 0.05, g + 0.05
+        basis = f"your last {k} weeks against the same weeks last year ({_round(g * 100):+}%)"
+        scale = lambda lo_hi: (1 + lo_hi) / (1 + g) if 1 + g > 0 else 1
+        low, high = [v * scale(lo_g) for v in months], [v * scale(hi_g) for v in months]
+    else:
+        use = y[-min(n, 26):]
+        ly = np.log(np.maximum(use, 1.0))
+        t = np.arange(len(use))
+        slopes = np.array([(ly[j] - ly[i]) / (j - i) for i in range(len(use)) for j in range(i + 1, len(use))])
+        # Damped to 30% of the raw trend and anchored on the last 4 weeks: in backtests on real and simulated sales,
+        # an undamped trend overshot badly (seasons look like growth over a few months). See GulfMix_Sales_ML.ipynb.
+        b = float(np.median(slopes)) * DAMP
+        cap = np.log(1.05 if n < 8 else 1.10 if n < 26 else 1.15) / 4.35   # short runs are noisy: cap the monthly pace
+        b = float(np.clip(b, -cap, cap))
+        lo_b, hi_b = (float(np.clip(q * DAMP, -cap, cap)) for q in np.percentile(slopes, [20, 80]))
+        level = float(np.mean((ly - b * t)[-4:])) + b * (len(use) - 1)   # where sales are now
+        def path(slope):
+            out = []
+            for m in range(12):
+                k0, k1 = m * 4.35, (m + 1) * 4.35
+                ks = np.arange(np.ceil(k0), np.ceil(k1)) + 1
+                out.append(float(np.exp(level + slope * ks).sum() * (4.35 / max(len(ks), 1))))
+            return out
+        months, low, high = path(b), path(lo_b), path(hi_b)
+        per_month = float(np.exp(b * 4.35) - 1)
+        basis = f"the trend of your last {len(use)} weeks"
+    labels = [(start + timedelta(days=round(30.44 * m))).isoformat() for m in range(12)]   # each "month" starts here
+    tot = lambda arr, k: round(float(sum(arr[:k])), 2)
+    return {"available": True, "weeks_used": n, "growth_per_month": _round(per_month * 100), "basis": basis,
+            "confidence": "good" if n >= 56 else "medium" if n >= 12 else "low",
+            "next_month": tot(months, 1), "next_3_months": tot(months, 3), "next_6_months": tot(months, 6),
+            "next_12_months": {"expected": tot(months, 12), "low": tot(low, 12), "high": tot(high, 12)},
+            "monthly": [{"month": l, "amount": round(v, 2)} for l, v in zip(labels, months)]}
+
 
 def _local_change(values: dict, keys: list, picked: set, span: int = 3):
     """Average % difference of the picked weeks against nearby weeks (within `span` weeks) that weren't picked.
@@ -266,8 +368,19 @@ def _local_change(values: dict, keys: list, picked: set, span: int = 3):
     return (float(np.mean(diffs)) * 100, len(diffs)) if diffs else (None, 0)
 
 
+def _special_week(w) -> bool:
+    """Ramadan, Eid and National Day weeks behave differently, so they're left out of complaint comparisons."""
+    from . import uae_calendar
+    for k in range(7):
+        f = uae_calendar.features(w + timedelta(days=k))
+        if f["ramadan"] or f["eid"] or f["national_day"]:
+            return True
+    return False
+
+
 def _insights(complete, wk, rv, sales, reviews, channels, kpis) -> list:
     out = []
+    normal = [w for w in complete if not _special_week(w)]
     ch = kpis.get("change_4_weeks")
     if ch is not None and abs(ch) >= 1:
         out.append({"kind": "trend", "text": f"Sales in the last 4 weeks were {_fmt_pct(ch)} {'higher' if ch > 0 else 'lower'} than the 4 weeks before."})
@@ -292,7 +405,7 @@ def _insights(complete, wk, rv, sales, reviews, channels, kpis) -> list:
             wv["amount"] += x["amount"]
             if x["channel"]:
                 wv["ch_amount"][x["channel"]] += x["amount"]; wv["ch_orders"][x["channel"]] += x["orders"] or 0
-        keys = [w for w in complete if w in weekly]
+        keys = [w for w in normal if w in weekly]
         neg = defaultdict(lambda: defaultdict(int))
         for r in r_scope:
             if r["sentiment"] == "negative":
@@ -314,7 +427,8 @@ def _insights(complete, wk, rv, sales, reviews, channels, kpis) -> list:
             else:
                 values, what = {w: weekly[w]["amount"] for w in keys}, "sales"
             diff, n = _local_change(values, keys, picked)
-            if diff is None or n < 2 or (diff < 0 and diff > -5) or (diff > 0 and diff < 10):
+            # strong enough to mention: 3+ weeks and 8%+, or 2 weeks and 15%+
+            if diff is None or n < 2 or (n == 2 and abs(diff) < 15) or abs(diff) < 8 or (diff > 0 and diff < 12):
                 continue
             weeks_txt = f"{n} weeks" if n > 1 else "week"
             if diff < 0:
@@ -327,7 +441,7 @@ def _insights(complete, wk, rv, sales, reviews, channels, kpis) -> list:
         daily = defaultdict(float)
         for x in s_scope:
             daily[x["day"]] += x["amount"]
-        weekend_days = sorted(d for d in daily if d.weekday() in WEEKEND)
+        weekend_days = sorted(d for d in daily if d.weekday() in WEEKEND and not _special_week(week_of(d)))
         by_topic = defaultdict(set)
         for r in r_scope:
             if r["sentiment"] == "negative" and r["day"].weekday() in WEEKEND:
@@ -335,15 +449,15 @@ def _insights(complete, wk, rv, sales, reviews, channels, kpis) -> list:
         for topic, dset in by_topic.items():
             ratios = []
             for d in dset:
-                if d not in daily:
+                if d not in daily or _special_week(week_of(d)):
                     continue
                 near = [daily[x] for x in weekend_days if x not in dset and abs((x - d).days) <= 28]
                 if len(near) >= 3:
                     ratios.append(daily[d] / float(np.mean(near)) - 1)
-            if len(ratios) < 3:
+            if len(ratios) < 4:
                 continue
             diff = float(np.mean(ratios)) * 100
-            if diff <= -6:
+            if diff <= -8:
                 found.append((abs(diff) + (1 if branch else 0), {"kind": "weekend", "topic": topic, "branch": branch,
                               "text": f"Weekends with '{topic}' complaints had {_fmt_pct(diff)} lower sales{where} than nearby weekends."}))
 
@@ -356,7 +470,7 @@ def _insights(complete, wk, rv, sales, reviews, channels, kpis) -> list:
             continue
         seen.add(k)
         out.append(ins)
-        if len(out) >= 7:
+        if len(out) >= 5:
             break
     return out
 

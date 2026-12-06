@@ -57,7 +57,11 @@ async def _chat(system: str, user: str, max_tokens=800, json_mode=False) -> str:
 
 
 async def topics_for(texts: list[str]) -> list[str]:
-    """One topic per review. Uses the LLM when available, otherwise keywords."""
+    """One topic per review: GulfMix's trained topic model when it's there, otherwise the LLM, otherwise keywords."""
+    from . import topic_model
+    m = topic_model.get()
+    if m is not None and texts:
+        return [t for t, _ in m.predict(texts)]
     if not ai_enabled() or not texts:
         return [keyword_topic(t) for t in texts]
     results = []

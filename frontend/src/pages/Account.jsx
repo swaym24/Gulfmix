@@ -3,9 +3,10 @@ import { api, getWorkspaceKey } from "../lib/api";
 import { typeLabel } from "../lib/company";
 import { Button, CopyButton, ErrorNote } from "../components/ui";
 import GoogleSignIn from "../components/GoogleSignIn";
+import EmailSignIn from "../components/EmailSignIn";
 
 /** Sign in, your team, company settings and the private code. */
-export default function Account({ user, role, companies, company, theme, signInReady, onSignIn, onSignOut, onSwitch,
+export default function Account({ user, role, companies, company, theme, signInReady, onSignIn, onSignedIn, onSignOut, onStartOver, onDemo, demoBusy, onSwitch,
                                   onEditCompany, onNewCompany, onKeyChange }) {
   const [people, setPeople] = useState(null);
   const [email, setEmail] = useState("");
@@ -43,8 +44,23 @@ export default function Account({ user, role, companies, company, theme, signInR
           Sign in to keep your company's reviews and sales on every device and to invite your team.
           {key ? " Anything you've already set up in this browser comes with you." : ""}
         </p>
-        <div className="mt-6">{signInReady ? <GoogleSignIn onCredential={onSignIn} theme={theme} /> :
-          <p className="text-[15px] text-ink-soft">Sign-in isn't switched on for this server yet.</p>}</div>
+        <div className="mt-8 max-w-md">
+          <h2 className="text-[18px] font-semibold">With your email</h2>
+          <div className="mt-3"><EmailSignIn onSignedIn={onSignedIn} /></div>
+          {signInReady && (
+            <>
+              <p className="my-6 text-[14px] text-ink-soft">or</p>
+              <GoogleSignIn onCredential={onSignIn} theme={theme} />
+            </>
+          )}
+        </div>
+      {onDemo && (
+        <div className="mt-8 border-t border-line pt-6">
+          <h2 className="text-[18px] font-semibold">Just looking?</h2>
+          <p className="mt-1 text-[15px] text-ink-soft">Open a demo café and salon with sample sales, reviews and bookings, and a guided tour of every page. No account needed.</p>
+          <Button variant="quiet" className="mt-3" onClick={onDemo} disabled={demoBusy}>{demoBusy ? "Opening the demo… (a few seconds)" : "Try the demo"}</Button>
+        </div>
+      )}
         <ErrorNote>{error}</ErrorNote>
         {key && (
           <section className="mt-12 border-t border-line pt-6 text-[14px] text-ink-soft">
@@ -56,15 +72,37 @@ export default function Account({ user, role, companies, company, theme, signInR
             </div>
           </section>
         )}
+        <section aria-labelledby="restart-title" className="mt-10 border-t border-line pt-6">
+          <h2 id="restart-title" className="text-[20px] font-semibold">Start over</h2>
+          <p className="mt-1 max-w-[62ch] text-[15px] text-ink-soft">
+            You aren't signed in, so there's nothing to sign out of. Starting over makes this browser forget your company, sales and searches, and opens a fresh, empty GulfMix.
+            {key ? " Copy your private code first if you want to come back to them." : ""}
+          </p>
+          <Button variant="quiet" className="mt-4" onClick={() => window.confirm("Forget this browser's company, sales and searches and start fresh?") && onStartOver()}>Start over</Button>
+        </section>
       </div>
     );
   }
 
   return (
     <div className="max-w-3xl">
-      <h1 className="text-[40px] font-semibold leading-[1.02] sm:text-[48px]">Account</h1>
-      <p className="mt-3 text-[17px]">{user.name || user.email} <span className="text-ink-soft">({user.email})</span></p>
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <h1 className="text-[40px] font-semibold leading-[1.02] sm:text-[48px]">Account</h1>
+          <p className="mt-3 text-[17px]">{user.name ? <>{user.name} <span className="text-ink-soft">({user.email})</span></> : user.email}</p>
+        </div>
+        <Button variant="quiet" onClick={onSignOut}>Sign out</Button>
+      </div>
       <ErrorNote>{error}</ErrorNote>
+      {onDemo && (
+        <p className="mt-4 text-[14px] text-ink-soft">
+          Want to show someone around?{" "}
+          <button className="underline underline-offset-4 hover:text-ink" disabled={demoBusy}
+            onClick={() => window.confirm("The demo opens in this browser and signs you out here. Your company stays safe in your account; sign back in any time.") && onDemo()}>
+            {demoBusy ? "Opening the demo…" : "Open the demo"}
+          </button>
+        </p>
+      )}
 
       <section aria-labelledby="company-title" className="mt-10">
         <h2 id="company-title" className="text-[26px] font-semibold">Company</h2>
@@ -122,7 +160,6 @@ export default function Account({ user, role, companies, company, theme, signInR
 
       <section className="mt-12 flex flex-wrap items-center gap-3 border-t border-line pt-6">
         {companies?.length > 0 && <Button variant="quiet" onClick={onNewCompany}>Start another company</Button>}
-        <Button variant="quiet" onClick={onSignOut}>Sign out</Button>
       </section>
     </div>
   );

@@ -5,8 +5,9 @@ import Overview from "./pages/Overview";
 import Reviews from "./pages/Reviews";
 import Report from "./pages/Report";
 import Business from "./pages/Business";
-import History from "./pages/History";
-import Sales from "./pages/Sales";
+import Insights from "./pages/Insights";
+import Bookings from "./pages/Bookings";
+import DemoTour from "./components/DemoTour";
 import Setup from "./pages/Setup";
 import Account from "./pages/Account";
 
@@ -27,7 +28,8 @@ function Status({ health }) {
 export default function App() {
   // links back from Foodics land on ?tab=sales&foodics=connected
   const params = new URLSearchParams(window.location.search);
-  const [tab, setTab] = useState(() => (params.get("tab") === "sales" ? "sales" : "overview"));
+  const [tab, setTab] = useState(() => ({ sales: "insights", account: "account" }[params.get("tab")] || "overview"));
+  const [insightsView, setInsightsView] = useState("sales");
   const [foodicsNotice] = useState(() => params.get("foodics") || "");
   useEffect(() => { if (params.get("tab")) window.history.replaceState(null, "", window.location.pathname); }, []);   // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -72,25 +74,46 @@ export default function App() {
     { id: "overview", label: "Overview" },
     ...(hasReviews(company) ? [{ id: "reviews", label: "Reviews" }] : []),
     { id: "report", label: "Weekly report" },
-    { id: "history", label: "History" },
-    { id: "sales", label: "Sales" },
+    ...(company?.bookings ? [{ id: "bookings", label: "Appointments" }] : []),
+    { id: "insights", label: "Insights" },
   ];
-  const go = (id) => { setTab(id); window.scrollTo(0, 0); };
+  const go = (id, view) => {
+    if (id === "sales" || id === "history") { setInsightsView(id === "sales" ? "sales" : "competitors"); id = "insights"; }
+    if (id === "insights" && view) setInsightsView(view);
+    setTab(id); window.scrollTo(0, 0);
+  };
+  const [tour, setTour] = useState(() => { const v = loadPref("gulfmix.tour", ""); return v === "" ? null : Number(v); });
+  const isDemo = (company?.name || "").startsWith("Demo:") && !user;
+  useEffect(() => { savePref("gulfmix.tour", tour === null ? "" : String(tour)); }, [tour]);
+  const [demoBusy, setDemoBusy] = useState(false);
+  async function startDemo() {
+    setDemoBusy(true); setSignInError("");
+    try {
+      const r = await api.demo();
+      clearSession(); setUser(null); setRole(null); setCompanies([]);
+      setWorkspaceKey(r.workspace_key); setCompany(r.company); setTour(0);
+    } catch (e) { setSignInError(e.message); } finally { setDemoBusy(false); }
+  }
   const lookUp = (q) => { setLookup(q); setTab("business"); };
 
+  function signedIn(r) {
+    setSession(r.session);
+    applyMe(r);
+    go(r.company?.setup_done ? "overview" : "setup");
+  }
   async function signIn(credential) {
     setSignInError("");
-    try {
-      const r = await api.googleSignIn(credential);
-      setSession(r.session);
-      applyMe(r);
-      go(r.company?.setup_done ? "overview" : "setup");
-    } catch (e) { setSignInError(e.message); }
+    try { signedIn(await api.googleSignIn(credential)); } catch (e) { setSignInError(e.message); }
   }
   async function signOut() {
     try { await api.logout(); } catch { /* signed out locally anyway */ }
     clearSession(); clearWorkspaceKey();
     setUser(null); setRole(null); setCompanies([]); setCompany(null); go("overview");
+  }
+  function startOver(to = "") {
+    clearSession(); clearWorkspaceKey();
+    try { Object.keys(localStorage).filter((k) => k.startsWith("gulfmix.") && k !== "gulfmix.theme").forEach((k) => localStorage.removeItem(k)); } catch { /* ignore */ }
+    window.location.assign(window.location.pathname + (to ? `?tab=${to}` : ""));
   }
   async function switchCompany(key) {
     setWorkspaceKey(key);
@@ -119,9 +142,9 @@ export default function App() {
           <div className="ml-auto flex items-center gap-3">
             <form role="search" onSubmit={(e) => { e.preventDefault(); if (search.trim().length > 1) lookUp(search.trim()); }}
               className="flex items-center rounded-full border border-line bg-card focus-within:border-ink">
-              <input id="search" value={search} onChange={(e) => setSearch(e.target.value)} aria-label="Search a business, or places in an area"
-                title='A business ("Chai Spot") or places in an area ("cafés in JLT")'
-                placeholder="Search, e.g. cafés in JLT" className="w-36 bg-transparent py-1.5 pl-3 text-[14px] text-ink focus:outline-none xl:w-48" />
+              <input id="search" value={search} onChange={(e) => setSearch(e.target.value)} aria-label="Search businesses, types of place and areas"
+                title='A name ("Chai Spot"), a type ("burger") or an area ("barsha")'
+                placeholder="Search a name, type or area" className="w-36 bg-transparent py-1.5 pl-3 text-[14px] text-ink focus:outline-none xl:w-48" />
               <button type="submit" disabled={search.trim().length < 2} aria-label="Search" title="Search"
                 className="m-0.5 grid h-7 w-7 place-items-center rounded-full text-ink-soft hover:bg-ink hover:text-paper disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-ink-soft">
                 <svg viewBox="0 0 20 20" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden>
@@ -129,6 +152,13 @@ export default function App() {
                 </svg>
               </button>
             </form>
+            {isDemo && (
+              <span className="flex items-center gap-2 rounded-full border border-date/60 px-3 py-1 text-[13px]">
+                Demo
+                {tour === null && <button onClick={() => setTour(0)} className="underline underline-offset-4">Tour</button>}
+                <button onClick={() => startOver()} className="underline underline-offset-4">Exit</button>
+              </span>
+            )}
             {health !== undefined && <Status health={health} />}
             <button onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
               aria-label={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"} title={theme === "dark" ? "Light mode" : "Dark mode"}
@@ -146,7 +176,7 @@ export default function App() {
             <button onClick={() => go("account")} aria-current={tab === "account" ? "page" : undefined}
               className={`rounded-full px-3 py-1.5 text-[14px] ${user ? "border border-line" : "bg-ink text-paper"} ${tab === "account" ? "border-ink" : ""}`}
               title={user ? `${user.email}` : "Sign in"}>
-              {user ? (user.name || user.email).split(" ")[0] : "Sign in"}
+              {user ? (user.name ? user.name.split(" ")[0] : user.email.split("@")[0]).slice(0, 18) : "Sign in"}
             </button>
           </div>
         </div>
@@ -157,21 +187,26 @@ export default function App() {
         {!booted ? <p className="text-[17px] text-ink-soft">Loading…</p> : (
           <>
             {tab === "overview" && <Overview company={company} dbAvailable={db} autoReviews={auto} aiEnabled={ai} signInReady={signInReady}
-              user={user} go={go} onStartSetup={() => go("setup")} />}
+              user={user} go={go} onStartSetup={() => go("setup")} onDemo={startDemo} demoBusy={demoBusy} />}
             {tab === "setup" && <Setup company={company} signedIn={!!user} isOwner={!user || role === "owner"} autoReviews={auto}
+              signInReady={signInReady} onSignIn={signIn} onSignedIn={signedIn} theme={theme} foodicsAvailable={!!health?.foodics}
+              onDemo={startDemo} demoBusy={demoBusy}
               onDone={setupDone} editing={!!company?.setup_done} />}
-            {tab === "reviews" && <Reviews company={company} dbAvailable={db} autoReviews={auto} aiEnabled={ai} />}
+            {tab === "reviews" && <Reviews company={company} dbAvailable={db} autoReviews={auto} aiEnabled={ai} go={go} lookUp={lookUp} />}
+            {tab === "bookings" && <Bookings company={company} dbAvailable={db} />}
             {tab === "report" && <Report company={company} dbAvailable={db} aiEnabled={ai} go={go} />}
-            {tab === "history" && <History dbAvailable={db} autoReviews={auto} openBusiness={lookUp} business={business} aiEnabled={ai}
-              onCompanyChange={setCompany} />}
-            {tab === "sales" && <Sales dbAvailable={db} business={business} autoReviews={auto} aiEnabled={ai} foodicsNotice={foodicsNotice} />}
+            {tab === "insights" && <Insights key={insightsView} view={insightsView} setView={setInsightsView} dbAvailable={db} company={company}
+              business={business} autoReviews={auto} aiEnabled={ai} foodicsNotice={foodicsNotice} openBusiness={lookUp} onCompanyChange={setCompany} health={health} />}
             {tab === "business" && <Business query={lookup} dbAvailable={db} autoReviews={auto} business={business} aiEnabled={ai} />}
             {tab === "account" && <Account user={user} role={role} companies={companies} company={company} theme={theme}
-              signInReady={signInReady} onSignIn={signIn} onSignOut={signOut} onSwitch={switchCompany}
+              signInReady={signInReady} onSignIn={signIn} onSignedIn={signedIn} onSignOut={signOut} onStartOver={startOver} onDemo={startDemo} demoBusy={demoBusy} onSwitch={switchCompany}
               onEditCompany={() => go("setup")} onNewCompany={newCompany} onKeyChange={(k) => setWorkspaceKey(k)} />}
           </>
         )}
       </main>
+
+      {isDemo && tour !== null && <DemoTour step={tour} setStep={setTour} go={go} onEnd={() => setTour(null)}
+        onSignIn={() => startOver("account")} />}
 
       <footer className="mx-auto max-w-6xl px-5 pb-10 text-[13px] text-ink-soft sm:px-8">
         GulfMix reads English, Arabic and Arabizi reviews. Results are model estimates; check important ones yourself.
