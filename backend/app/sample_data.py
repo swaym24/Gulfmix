@@ -1,0 +1,79 @@
+"""Fifteen months of sample sales and reviews for a two-branch Dubai café, for demos.
+
+Built-in story (so the insights have something real to find):
+- busy winter, quiet summer, busier weekends, steady growth
+- JLT had three weeks of delivery problems: more delivery complaints, fewer delivery orders
+- Dubai Marina slipped in the last 6 weeks: slow-service complaints on weekends and lower weekend sales
+Clearly labelled as sample data in the app, and removable with one click.
+"""
+import math
+import random
+from datetime import date, timedelta
+
+BRANCHES = {"JLT": {"dine-in": 4200, "delivery": 2600}, "Dubai Marina": {"dine-in": 5200, "delivery": 3000}}
+TICKET = {"dine-in": 85, "delivery": 62}
+
+REVIEWS = {
+    ("delivery", "negative"): ["el delivery ta2a5ar sa3a w el akl wesal bared", "order came 50 minutes late and cold",
+                               "التوصيل متأخر جدا والأكل بارد", "delivery was late again, mob zain", "driver couldn't find the building, waited forever"],
+    ("delivery", "positive"): ["delivery was fast and still hot", "el delivery sar3 w el akl 7ar, shukran", "التوصيل سريع"],
+    ("service", "negative"): ["waited 30 minutes just to order, too slow", "el service ba6ee2 wayed fi el weekend",
+                              "الخدمة بطيئة والانتظار طويل", "staff ignored us, slow service on friday night"],
+    ("service", "positive"): ["el service wayed zain, mashkoreen", "quick service and friendly team", "خدمة ممتازة"],
+    ("food", "negative"): ["the burger was dry", "el akl ma kan zain el marra hathi"],
+    ("food", "positive"): ["best karak in dubai, mashallah", "wallah el akl 6ayeb, akeed barja3", "الأكل لذيذ جدا", "loved the shakshuka"],
+    ("price", "negative"): ["el as3ar ghalya 7ag el kamiya", "too expensive for the portion"],
+    ("price", "positive"): ["fair prices for dubai", "el si3r ma3gool"],
+    ("staff", "positive"): ["staff were super nice, ya3teehum el 3afya", "الموظفين محترمين"],
+    ("place", "positive"): ["7ilo el makan w nadheef", "nice place to work from"],
+    ("general", "neutral"): ["3adi, mob ziyada", "ok mashi el 7al", "it was fine"],
+}
+BASELINE = [("food", "positive", 22), ("service", "positive", 12), ("staff", "positive", 8), ("place", "positive", 6),
+            ("price", "positive", 5), ("delivery", "positive", 7), ("general", "neutral", 14), ("food", "negative", 6),
+            ("price", "negative", 6), ("service", "negative", 6), ("delivery", "negative", 8)]
+
+
+def build(end: date = None, seed: int = 7):
+    """Returns (sales_rows, reviews_by_branch) where reviews are [(text, day, topic)]."""
+    rng = random.Random(seed)
+    end = end or (date.today() - timedelta(days=1))
+    start = end - timedelta(days=454)                     # 15 months, so year-on-year comparisons work
+    weeks = (end - start).days // 7
+    monday = start + timedelta(days=(7 - start.weekday()) % 7)
+    delivery_trouble = {monday + timedelta(weeks=w) for w in (int(weeks * 0.28), int(weeks * 0.55), int(weeks * 0.82))}
+    marina_slip = end - timedelta(days=42)
+
+    sales, reviews = [], {b: [] for b in BRANCHES}
+    pool = [(t, s) for t, s, w in BASELINE for _ in range(w)]
+    d = start
+    while d <= end:
+        i = (d - start).days
+        season = 1 + 0.13 * math.cos(2 * math.pi * (d.timetuple().tm_yday - 20) / 365)
+        growth = math.exp(0.09 * i / 365)
+        weekend = d.weekday() in (5, 6)
+        wk_start = d - timedelta(days=d.weekday())
+        for b, base in BRANCHES.items():
+            trouble = b == "JLT" and any(ws <= d < ws + timedelta(days=7) for ws in delivery_trouble)
+            slipping = b == "Dubai Marina" and d >= marina_slip
+            service_complaint_day = slipping and weekend and rng.random() < 0.75
+            for ch, amount in base.items():
+                v = amount * season * growth * rng.lognormvariate(0, 0.08)
+                if weekend:
+                    v *= 1.18 if ch == "dine-in" else 1.10
+                if trouble and ch == "delivery":
+                    v *= 0.80
+                if slipping:
+                    v *= 0.93
+                if service_complaint_day and ch == "dine-in":
+                    v *= 0.84
+                sales.append({"day": d, "branch": b, "channel": ch, "amount": round(v, 2), "orders": max(1, round(v / TICKET[ch]))})
+            n = sum(rng.random() < 0.45 for _ in range(2))
+            day_reviews = [rng.choice(pool) for _ in range(n)]
+            if trouble:
+                day_reviews += [("delivery", "negative")] * (1 if rng.random() < 0.8 else 0)
+            if service_complaint_day:
+                day_reviews += [("service", "negative")]
+            for topic, sentiment in day_reviews:
+                reviews[b].append((rng.choice(REVIEWS[(topic, sentiment)]), d, topic))
+        d += timedelta(days=1)
+    return sales, reviews

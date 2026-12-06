@@ -13,8 +13,8 @@ import os
 import secrets
 from datetime import datetime, timezone
 
-from sqlalchemy import (Column, DateTime, Float, ForeignKey, Integer, MetaData, String, Table, Text, create_engine,
-                        delete, func, insert, select)
+from sqlalchemy import (Column, Date, DateTime, Float, ForeignKey, Integer, MetaData, String, Table, Text, UniqueConstraint,
+                        create_engine, delete, func, insert, select)
 
 meta = MetaData()
 
@@ -31,6 +31,7 @@ uploads = Table(
     Column("workspace_id", Integer, ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False, index=True),
     Column("label", String(200), nullable=False, default=""),
     Column("owner", String(120), nullable=False, default=""),   # "" = my business, otherwise a competitor's name
+    Column("branch", String(120), nullable=False, default=""),  # e.g. "JLT" when the reviews are for one branch
     Column("created_at", DateTime(timezone=True), nullable=False),
     Column("total", Integer, nullable=False),
     Column("negative", Integer, nullable=False),
@@ -46,6 +47,30 @@ reviews = Table(
     Column("confidence", Float, nullable=False),
     Column("style", String(16), nullable=False),
     Column("topic", String(40), nullable=False),
+    Column("review_date", Date, nullable=True),                 # when the customer wrote it (for trends next to sales)
+)
+sales = Table(
+    "sales", meta,
+    Column("id", Integer, primary_key=True),
+    Column("workspace_id", Integer, ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False, index=True),
+    Column("day", Date, nullable=False),
+    Column("branch", String(120), nullable=False, default=""),
+    Column("channel", String(40), nullable=False, default=""),   # e.g. dine-in, delivery, takeaway ("" = all)
+    Column("amount", Float, nullable=False),                    # money in the workspace currency (AED by default)
+    Column("orders", Integer, nullable=True),
+    Column("source", String(40), nullable=False, default="upload"),
+    UniqueConstraint("workspace_id", "day", "branch", "channel", name="uq_sales_day"),
+)
+integrations = Table(
+    "integrations", meta,
+    Column("id", Integer, primary_key=True),
+    Column("workspace_id", Integer, ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False, index=True),
+    Column("provider", String(40), nullable=False),            # "foodics"
+    Column("state", String(64), nullable=True, index=True),    # one-time value while connecting
+    Column("access_token", Text, nullable=True),
+    Column("status", String(20), nullable=False, default="pending"),
+    Column("last_sync", DateTime(timezone=True), nullable=True),
+    Column("created_at", DateTime(timezone=True), nullable=False),
 )
 searches = Table(
     "searches", meta,
@@ -83,9 +108,15 @@ def init():
     # older databases: add the "owner" column if it's missing
     from sqlalchemy import inspect, text
     cols = {c["name"] for c in inspect(engine).get_columns("uploads")}
-    if "owner" not in cols:
-        with engine.begin() as c:
+    with engine.begin() as c:
+        if "owner" not in cols:
             c.execute(text("ALTER TABLE uploads ADD COLUMN owner VARCHAR(120) NOT NULL DEFAULT ''"))
+        if "branch" not in cols:
+            c.execute(text("ALTER TABLE uploads ADD COLUMN branch VARCHAR(120) NOT NULL DEFAULT ''"))
+    rcols = {c["name"] for c in inspect(engine).get_columns("reviews")}
+    if "review_date" not in rcols:
+        with engine.begin() as c:
+            c.execute(text("ALTER TABLE reviews ADD COLUMN review_date DATE"))
 
 
 def kind():
@@ -116,16 +147,29 @@ def rename_workspace(ws_id: int, business: str):
         c.execute(workspaces.update().where(workspaces.c.id == ws_id).values(business=business[:120]))
 
 
-def save_upload(ws_id: int, label: str, batch: dict, owner: str = "") -> int:
+def _as_date(v):
+    if not v:
+        return None
+    if hasattr(v, "year") and not isinstance(v, str):
+        return v if not hasattr(v, "date") else v.date()
+    from datetime import date as _d
+    try:
+        return _d.fromisoformat(str(v).strip()[:10])
+    except ValueError:
+        return None
+
+
+def save_upload(ws_id: int, label: str, batch: dict, owner: str = "", branch: str = "") -> int:
     counts = batch["sentiment_counts"]
     with engine.begin() as c:
         upload_id = c.execute(insert(uploads).values(
-            workspace_id=ws_id, label=label[:200], owner=owner.strip()[:120], created_at=_now(), total=batch["total"],
+            workspace_id=ws_id, label=label[:200], owner=owner.strip()[:120], branch=branch.strip()[:120],
+            created_at=_now(), total=batch["total"],
             negative=counts.get("negative", 0), neutral=counts.get("neutral", 0), positive=counts.get("positive", 0),
         ).returning(uploads.c.id)).scalar_one()
         c.execute(insert(reviews), [
             {"upload_id": upload_id, "text": r["text"], "sentiment": r["sentiment"], "confidence": r["confidence"],
-             "style": r["style"], "topic": r["topic"]} for r in batch["rows"]
+             "style": r["style"], "topic": r["topic"], "review_date": _as_date(r.get("date"))} for r in batch["rows"]
         ])
     return upload_id
 
@@ -241,3 +285,85 @@ def delete_uploads_with_label(ws_id: int, label: str) -> int:
     """Used before saving fresh Google reviews, so 'Analyse again' replaces the old result instead of doubling it."""
     with engine.begin() as c:
         return c.execute(delete(uploads).where(uploads.c.workspace_id == ws_id, uploads.c.label == label)).rowcount
+
+
+# ---------- sales ----------
+
+def upsert_sales(ws_id: int, rows: list, source: str = "upload") -> int:
+    """Save daily sales. A row for the same day, branch and channel replaces the old one, so re-uploading is safe."""
+    if not rows:
+        return 0
+    with engine.begin() as c:
+        for r in rows:
+            c.execute(delete(sales).where(sales.c.workspace_id == ws_id, sales.c.day == r["day"],
+                                          sales.c.branch == r["branch"], sales.c.channel == r["channel"]))
+        c.execute(insert(sales), [{"workspace_id": ws_id, "day": r["day"], "branch": r["branch"][:120],
+                                   "channel": r["channel"][:40], "amount": float(r["amount"]),
+                                   "orders": r.get("orders"), "source": source} for r in rows])
+    return len(rows)
+
+
+def sales_rows(ws_id: int) -> list:
+    with engine.connect() as c:
+        rows = c.execute(select(sales.c.day, sales.c.branch, sales.c.channel, sales.c.amount, sales.c.orders, sales.c.source)
+                         .where(sales.c.workspace_id == ws_id).order_by(sales.c.day)).mappings().all()
+    return [dict(r) for r in rows]
+
+
+def clear_sales(ws_id: int) -> int:
+    with engine.begin() as c:
+        return c.execute(delete(sales).where(sales.c.workspace_id == ws_id)).rowcount
+
+
+def my_dated_reviews(ws_id: int, my_name: str = "") -> list:
+    """My own business's reviews that have a date: (day, branch, sentiment, topic)."""
+    with engine.connect() as c:
+        rows = c.execute(
+            select(reviews.c.review_date, uploads.c.branch, reviews.c.sentiment, reviews.c.topic)
+            .select_from(reviews.join(uploads, reviews.c.upload_id == uploads.c.id))
+            .where(uploads.c.workspace_id == ws_id, reviews.c.review_date.isnot(None),
+                   func.lower(uploads.c.owner).in_(["", my_name.strip().lower()]))
+        ).all()
+    return [{"day": r[0], "branch": r[1] or "", "sentiment": r[2], "topic": r[3]} for r in rows]
+
+
+# ---------- connected systems (Foodics) ----------
+
+def start_integration(ws_id: int, provider: str, state: str):
+    with engine.begin() as c:
+        c.execute(delete(integrations).where(integrations.c.workspace_id == ws_id, integrations.c.provider == provider,
+                                             integrations.c.status == "pending"))
+        c.execute(insert(integrations).values(workspace_id=ws_id, provider=provider, state=state, status="pending",
+                                              created_at=_now()))
+
+
+def finish_integration(provider: str, state: str, token: str):
+    """Returns the workspace id the state belonged to, or None."""
+    with engine.begin() as c:
+        row = c.execute(select(integrations).where(integrations.c.provider == provider, integrations.c.state == state,
+                                                   integrations.c.status == "pending")).mappings().first()
+        if not row:
+            return None
+        c.execute(delete(integrations).where(integrations.c.workspace_id == row["workspace_id"],
+                                             integrations.c.provider == provider, integrations.c.status == "connected"))
+        c.execute(integrations.update().where(integrations.c.id == row["id"])
+                  .values(access_token=token, status="connected", state=None))
+        return row["workspace_id"]
+
+
+def get_integration(ws_id: int, provider: str):
+    with engine.connect() as c:
+        row = c.execute(select(integrations).where(integrations.c.workspace_id == ws_id, integrations.c.provider == provider,
+                                                   integrations.c.status == "connected")).mappings().first()
+    return dict(row) if row else None
+
+
+def mark_synced(ws_id: int, provider: str):
+    with engine.begin() as c:
+        c.execute(integrations.update().where(integrations.c.workspace_id == ws_id, integrations.c.provider == provider,
+                                              integrations.c.status == "connected").values(last_sync=_now()))
+
+
+def remove_integration(ws_id: int, provider: str):
+    with engine.begin() as c:
+        c.execute(delete(integrations).where(integrations.c.workspace_id == ws_id, integrations.c.provider == provider))

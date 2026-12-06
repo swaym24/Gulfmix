@@ -59,7 +59,20 @@ export const api = {
     if (sentiment) qs.set("sentiment", sentiment);
     return request(`/history/search?${qs}`, { headers: keyHeader() });
   },
-  fetchAndAnalyze: (name, address = "", mine = false) => request("/reviews/fetch-and-analyze", json({ name, address, mine })),
+  fetchAndAnalyze: (name, address = "", mine = false, branch = "") => request("/reviews/fetch-and-analyze", json({ name, address, mine, branch })),
+  salesDashboard: (currency = "AED") => request(`/sales/dashboard?currency=${currency}`, { headers: keyHeader() }),
+  salesUpload: (file, currency = "AED") => {
+    const form = new FormData();
+    form.append("file", file);
+    form.append("currency", currency);
+    return request("/sales/upload", { method: "POST", body: form, headers: keyHeader() });
+  },
+  salesSample: () => request("/sales/sample", { method: "POST", headers: keyHeader() }),
+  salesClear: () => request("/sales", { method: "DELETE", headers: keyHeader() }),
+  salesExplain: (currency = "AED") => request("/ai/sales-explain", json({ currency })),
+  foodicsConnect: () => request("/integrations/foodics/connect", { method: "POST", headers: keyHeader() }),
+  foodicsSync: () => request("/integrations/foodics/sync", { method: "POST", headers: keyHeader() }),
+  foodicsDisconnect: () => request("/integrations/foodics", { method: "DELETE", headers: keyHeader() }),
   addSearch: (name, address = "") => request("/searches", json({ name, address })),
   deleteSearch: (id) => request(`/searches/${id}`, { method: "DELETE", headers: keyHeader() }),
   deleteHistory: (id) => request(`/history/${id}`, { method: "DELETE", headers: keyHeader() }),

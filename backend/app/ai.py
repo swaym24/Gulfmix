@@ -116,3 +116,14 @@ async def translate_many(texts: list[str], language: str = "English") -> list[st
     if len(out) != len(texts):
         raise RuntimeError("The translation came back incomplete. Try again.")
     return out
+
+
+async def explain_sales(facts: dict, business: str, currency: str = "AED") -> str:
+    """Turns the already-calculated dashboard numbers into a short plan. The AI only rewords; it doesn't calculate."""
+    system = ("You advise the owner of a small UAE food or hospitality business. You get numbers that were already "
+              "calculated from their sales and customer reviews. Write: 1) two sentences on how the business is doing, "
+              "2) the branch to act on first and why, 3) three concrete actions for the next month. Use short bullet points, "
+              f"plain English, amounts in {currency}. Only use the numbers given. Say sales and complaints 'moved together'; "
+              "never say complaints caused a sales change. Mention that forecasts are estimates.")
+    return await _chat(system, f"Business: {business or 'our business'}\nFacts (JSON):\n{json.dumps(facts, default=str)[:6000]}",
+                       max_tokens=600)

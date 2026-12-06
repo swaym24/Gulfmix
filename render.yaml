@@ -25,6 +25,16 @@ services:
         sync: false
       - key: SERPAPI_KEY      # automatic Google reviews (serpapi.com free plan)
         sync: false
+      - key: FOODICS_CLIENT_ID      # optional: Foodics sales sync (from Foodics support)
+        sync: false
+      - key: FOODICS_CLIENT_SECRET
+        sync: false
+      - key: FOODICS_ENV
+        value: sandbox
+      - key: FOODICS_REDIRECT_URL   # https://<your-api>.onrender.com/integrations/foodics/callback
+        sync: false
+      - key: FRONTEND_URL           # https://<your-site>.onrender.com
+        sync: false
 
   # Website (React, static files)
   - type: web

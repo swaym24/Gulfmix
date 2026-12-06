@@ -5,25 +5,36 @@ import Reviews from "./pages/Reviews";
 import Report from "./pages/Report";
 import Business from "./pages/Business";
 import History from "./pages/History";
+import Sales from "./pages/Sales";
 
 const TABS = [
   { id: "check", label: "Check a review" },
   { id: "reviews", label: "All reviews" },
   { id: "report", label: "Weekly report" },
   { id: "history", label: "History" },
+  { id: "sales", label: "Sales" },
 ];
 
 function Status({ health }) {
-  if (!health) return <span className="text-[13px] text-crimson">API offline</span>;
   const parts = [];
-  if (health.demo_mode) parts.push("Demo model");
-  if (!health.ai_enabled) parts.push("AI off");
-  if (!parts.length) return <span className="text-[13px] text-sea">Model and AI ready</span>;
-  return <span className="text-[13px] text-ink-soft" title="Set MODEL_ID and LLM_API_KEY in backend/.env">{parts.join(", ")}</span>;
+  if (health?.demo_mode) parts.push("Demo model");
+  if (health && !health.ai_enabled) parts.push("AI off");
+  const text = !health ? "API offline" : parts.length ? parts.join(", ") : "Model and AI ready";
+  const color = !health ? "bg-crimson" : parts.length ? "bg-date" : "bg-sea";
+  return (
+    <span className="flex items-center gap-2 text-[13px] text-ink-soft" title={text}>
+      <i className={`h-2 w-2 rounded-full ${color}`} aria-hidden />
+      <span className="sr-only xl:not-sr-only">{text}</span>
+    </span>
+  );
 }
 
 export default function App() {
-  const [tab, setTab] = useState("check");
+  // links back from Foodics land on ?tab=sales&foodics=connected
+  const params = new URLSearchParams(window.location.search);
+  const [tab, setTab] = useState(() => (params.get("tab") === "sales" ? "sales" : "check"));
+  const [foodicsNotice] = useState(() => params.get("foodics") || "");
+  useEffect(() => { if (params.get("tab")) window.history.replaceState(null, "", window.location.pathname); }, []);   // eslint-disable-line react-hooks/exhaustive-deps
   const [batch, setBatch] = useState(null);
   const [health, setHealth] = useState(undefined);
   const [business, setBusiness] = useState(() => loadPref("gulfmix.business"));
@@ -44,7 +55,7 @@ export default function App() {
   return (
     <div className="min-h-screen">
       <header className="border-b border-line">
-        <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-x-8 gap-y-3 px-5 py-4 sm:px-8">
+        <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-x-6 gap-y-3 px-5 py-4 sm:px-8">
           <button onClick={() => go("check")} className="font-display text-[26px] font-bold" aria-label="GulfMix, check a review">
             Gulf<span className="mark-arabizi">Mix</span>
           </button>
@@ -60,7 +71,7 @@ export default function App() {
               </button>
             ))}
           </nav>
-          <div className="ml-auto flex items-center gap-4">
+          <div className="ml-auto flex items-center gap-3">
             <form
               role="search"
               onSubmit={(e) => {
@@ -70,7 +81,7 @@ export default function App() {
               }}
               className="flex items-center gap-2"
             >
-              <label htmlFor="business" className="text-[13px] text-ink-soft">Business</label>
+              <label htmlFor="business" className="sr-only text-[13px] text-ink-soft xl:not-sr-only">Business</label>
               <div className="flex items-center rounded-full border border-line bg-card focus-within:border-ink">
                 <input
                   id="business"
@@ -78,7 +89,7 @@ export default function App() {
                   value={business}
                   onChange={(e) => setBusiness(e.target.value)}
                   placeholder="e.g. Chai Spot"
-                  className="w-36 bg-transparent py-1.5 pl-3 text-[14px] text-ink focus:outline-none sm:w-44"
+                  className="w-32 bg-transparent py-1.5 pl-3 text-[14px] text-ink focus:outline-none sm:w-40"
                 />
                 <button
                   type="submit"
@@ -118,6 +129,8 @@ export default function App() {
         {tab === "check" && <CheckReview business={business} aiEnabled={!!health?.ai_enabled} />}
         {tab === "business" && <Business query={lookup} dbAvailable={!!health?.database} autoReviews={!!health?.auto_reviews}
           business={business} aiEnabled={!!health?.ai_enabled} />}
+        {tab === "sales" && <Sales dbAvailable={!!health?.database} business={business} autoReviews={!!health?.auto_reviews}
+          aiEnabled={!!health?.ai_enabled} foodicsNotice={foodicsNotice} />}
         {tab === "history" && <History dbAvailable={!!health?.database} autoReviews={!!health?.auto_reviews} openBusiness={lookUp}
           business={business} aiEnabled={!!health?.ai_enabled} />}
         {tab === "reviews" && <Reviews openPaste={openPaste} reviewsFor={reviewsFor} clearReviewsFor={() => setReviewsFor("")} batch={batch} setBatch={setBatch} business={business} aiEnabled={!!health?.ai_enabled} dbAvailable={!!health?.database} goToReport={() => setTab("report")} />}

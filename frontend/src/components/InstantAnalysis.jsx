@@ -14,7 +14,7 @@ function headline(b) {
  * Fetches a business's latest Google reviews and analyses them right here, with no copy and paste.
  * Falls back to a small paste box when automatic reviews are off or the free searches are used up.
  */
-export default function InstantAnalysis({ name, address = "", mine = false, autoReviews, dbAvailable, onSaved, onOpenAll, business, aiEnabled }) {
+export default function InstantAnalysis({ name, address = "", mine = false, branch = "", autoReviews, dbAvailable, onSaved, onOpenAll, business, aiEnabled }) {
   const [state, setState] = useState(autoReviews ? "loading" : "paste");
   const [batch, setBatch] = useState(null);
   const [error, setError] = useState("");
@@ -36,7 +36,7 @@ export default function InstantAnalysis({ name, address = "", mine = false, auto
     const k = `${name}|${address}`;
     if (!autoReviews || started.current === k) return;
     started.current = k;
-    finish(() => api.fetchAndAnalyze(name, address, mine));
+    finish(() => api.fetchAndAnalyze(name, address, mine, branch));
   }, [name, address]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   const analysePasted = () =>
@@ -63,7 +63,7 @@ export default function InstantAnalysis({ name, address = "", mine = false, auto
           />
           <div className="mt-3 flex flex-wrap gap-2">
             <Button disabled={!pasted.trim()} onClick={analysePasted}>Analyse these reviews</Button>
-            {autoReviews && <Button variant="quiet" onClick={() => finish(() => api.fetchAndAnalyze(name, address, mine))}>Try fetching again</Button>}
+            {autoReviews && <Button variant="quiet" onClick={() => finish(() => api.fetchAndAnalyze(name, address, mine, branch))}>Try fetching again</Button>}
           </div>
         </div>
       )}

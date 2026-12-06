@@ -121,6 +121,29 @@ Each business uses 2 searches (about 125 businesses a month), and results are ca
 Without a key, or when the month's searches run out, GulfMix shows a paste box instead.
 Note: SerpApi collects public Google reviews; check Google's terms before using this commercially.
 
+## Sales next to reviews (Sales tab)
+
+Put a business's sales next to its reviews: weekly sales as a line, % negative reviews as bars, plain-word insights,
+which branch to act on first, and a 12-month and 2-year revenue estimate. Money shows in AED, USD or INR.
+
+**Getting sales in**
+1. **Upload a CSV** from any POS (Foodics, Square, Lightspeed, Excel). It needs a date and a sales column; branch,
+   orders and channel (dine-in, delivery) are optional. Daily totals or a list of single orders both work.
+2. **Connect Foodics** (optional): the restaurant signs in once and daily sales sync by themselves. Email Foodics
+   support for a developer app (read-only orders and branches, redirect URL `https://<your-api>/integrations/foodics/callback`),
+   then set the `FOODICS_*` and `FRONTEND_URL` settings. Test in the Foodics sandbox before using it with clients.
+3. **Try sample data**: 15 months for a made-up two-branch café, removable with one click.
+
+**How the numbers work** (backend/app/sales.py, numpy only, repeatable)
+- Insights compare weeks when a complaint rose with the weeks around them, so seasons don't mislead.
+  They say sales and complaints *moved together*, never that one caused the other.
+- Branches compare the last 4 weeks with the same weeks last year (or the 4 weeks before) and with the other branches.
+- Forecast: with more than a year of data, year-on-year growth applied to the last 52 weeks; with less, a damped trend
+  capped at 20% a year. Ranges are the 10th to 90th percentile of 2,000 simulated futures.
+- USD uses the fixed peg (3.6725 AED); INR uses the daily European Central Bank rate from frankfurter.app.
+
+Review dates are kept from Google reviews, Google Takeout and CSV files with a date column, so trends line up with sales.
+
 ## Data and credits
 
 - Business details on the Business page come from OpenStreetMap via Nominatim (© OpenStreetMap contributors, ODbL). Free, no key; the backend keeps to 1 request per second and caches results for a day.
