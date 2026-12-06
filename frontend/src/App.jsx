@@ -3,6 +3,7 @@ import { api, loadPref, savePref } from "./lib/api";
 import CheckReview from "./pages/CheckReview";
 import Reviews from "./pages/Reviews";
 import Report from "./pages/Report";
+import Business from "./pages/Business";
 
 const TABS = [
   { id: "check", label: "Check a review" },
@@ -24,6 +25,8 @@ export default function App() {
   const [batch, setBatch] = useState(null);
   const [health, setHealth] = useState(undefined);
   const [business, setBusiness] = useState(() => loadPref("gulfmix.business"));
+  const [lookup, setLookup] = useState("");          // business name searched from the header
+  const [pasteTick, setPasteTick] = useState(0);     // opens the paste box on All reviews
 
   useEffect(() => { api.health().then(setHealth).catch(() => setHealth(null)); }, []);
   useEffect(() => { savePref("gulfmix.business", business); }, [business]);
@@ -32,9 +35,9 @@ export default function App() {
     <div className="min-h-screen">
       <header className="border-b border-line">
         <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-x-8 gap-y-3 px-5 py-4 sm:px-8">
-          <a href="/" className="text-[22px] font-semibold tracking-tight">
+          <button onClick={() => setTab("check")} className="font-display text-[26px] font-bold" aria-label="GulfMix, check a review">
             Gulf<span className="mark-arabizi">Mix</span>
-          </a>
+          </button>
           <nav aria-label="Main" className="order-3 flex w-full gap-1 overflow-x-auto sm:order-none sm:w-auto">
             {TABS.map((t) => (
               <button
@@ -48,23 +51,48 @@ export default function App() {
             ))}
           </nav>
           <div className="ml-auto flex items-center gap-4">
-            <label className="hidden items-center gap-2 text-[13px] text-ink-soft md:flex">
-              Business
-              <input
-                value={business}
-                onChange={(e) => setBusiness(e.target.value)}
-                placeholder="e.g. Karak House"
-                className="w-36 rounded-full border border-line bg-card px-3 py-1.5 text-[14px] text-ink focus:border-ink focus:outline-none"
-              />
-            </label>
+            <form
+              role="search"
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (!business.trim()) return;
+                setLookup(business.trim());
+                setTab("business");
+              }}
+              className="flex items-center gap-2"
+            >
+              <label htmlFor="business" className="text-[13px] text-ink-soft">Business</label>
+              <div className="flex items-center rounded-full border border-line bg-card focus-within:border-ink">
+                <input
+                  id="business"
+                  title="Your business name, used in replies and reports. Search shows its details and reviews."
+                  value={business}
+                  onChange={(e) => setBusiness(e.target.value)}
+                  placeholder="e.g. Chai Spot"
+                  className="w-36 bg-transparent py-1.5 pl-3 text-[14px] text-ink focus:outline-none sm:w-44"
+                />
+                <button
+                  type="submit"
+                  disabled={!business.trim()}
+                  aria-label={`Look up ${business || "this business"}`}
+                  title="Look up this business"
+                  className="m-0.5 grid h-7 w-7 place-items-center rounded-full text-ink-soft hover:bg-ink hover:text-paper disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-ink-soft"
+                >
+                  <svg viewBox="0 0 20 20" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden>
+                    <circle cx="8.5" cy="8.5" r="5.5" /><path d="m13 13 4.5 4.5" strokeLinecap="round" />
+                  </svg>
+                </button>
+              </div>
+            </form>
             {health !== undefined && <Status health={health} />}
           </div>
         </div>
       </header>
 
       <main className="mx-auto max-w-6xl px-5 py-12 sm:px-8 sm:py-16">
-        {tab === "check" && <CheckReview business={business} />}
-        {tab === "reviews" && <Reviews batch={batch} setBatch={setBatch} business={business} goToReport={() => setTab("report")} />}
+        {tab === "check" && <CheckReview business={business} aiEnabled={!!health?.ai_enabled} />}
+        {tab === "business" && <Business query={lookup} analyseReviews={() => { setPasteTick((n) => n + 1); setTab("reviews"); }} />}
+        {tab === "reviews" && <Reviews pasteTick={pasteTick} batch={batch} setBatch={setBatch} business={business} aiEnabled={!!health?.ai_enabled} dbAvailable={!!health?.database} goToReport={() => setTab("report")} />}
         {tab === "report" && <Report batch={batch} business={business} goToReviews={() => setTab("reviews")} />}
       </main>
 

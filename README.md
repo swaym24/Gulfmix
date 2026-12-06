@@ -5,17 +5,20 @@ GulfMix reads customer reviews the way people in the UAE actually write them —
 - **Check a review:** sentiment, confidence, writing style and topic, with each word highlighted by script
 - **All reviews:** upload a CSV → % negative, feelings per topic, how customers write, the reviews to answer first
 - **Weekly report:** an AI-written summary with three actions for next week
+- **Competitors:** analyse a competitor's public reviews (copied by hand from Google Maps) the same way as your own
+- **Saved uploads:** keep results, reopen them and compare yourself with competitors (private code, no login)
 - **Suggested replies** in the customer's own language style
 
 ## How it works
 
 | Part | Tech |
 |---|---|
-| Sentiment model | XLM-RoBERTa fine-tuned in Colab (`notebooks/01_gulfmix_foundation.ipynb`) |
+| Sentiment model | **GulfMix**: XLM-RoBERTa fine-tuned on Gulf reviews (`notebooks/GulfMix.ipynb`; first experiments in `01_gulfmix_foundation.ipynb`) |
 | Writing-style detection & Arabizi normalisation | Rule-based (`backend/app/text_utils.py`) |
 | Topics, replies, weekly report | LLM via any OpenAI-compatible API (Groq free tier by default) |
-| API | FastAPI (`backend/`) |
-| Frontend | React + Vite + Tailwind (`frontend/`) |
+| API | FastAPI + ONNX Runtime (`backend/`), hosted on Render |
+| Database | PostgreSQL on Neon (free); a local SQLite file on your laptop |
+| Frontend | React + Vite + Tailwind (`frontend/`), hosted on Render |
 
 ---
 
@@ -53,16 +56,16 @@ Open http://localhost:5173.
 
 ## 2. Plug in your trained model
 
-**Option A — Hugging Face Hub (needed for deployment).** In the last cell of the Colab notebook, uncomment the `push_to_hub` lines and set your username. Then in `backend/.env`:
+The server runs a small **8-bit ONNX** copy of the fine-tuned model (about 4x smaller, almost identical answers), so it fits in Render's free 512 MB.
+
+1. In Colab, run **`notebooks/GulfMix.ipynb`** (the final GulfMix model) to the end. It uploads the model to `your-hf-username/GulfMix` (Hugging Face model repos are free).
+2. In `backend/.env` set:
 
 ```
-MODEL_ID=your-hf-username/gulfmix-sentiment
-HF_TOKEN=hf_...        # only if the repo is private
+MODEL_ID=your-hf-username/GulfMix
 ```
 
-**Option B — local folder.** Download `gulfmix_model` from Google Drive into the project and set `MODEL_ID=../gulfmix_model`.
-
-Restart the backend. `/health` should now show your model name and `"demo_mode": false`.
+3. Restart the backend. `/health` should show your model name and `"demo_mode": false`.
 
 ## 3. Turn on the AI (free)
 
@@ -75,44 +78,39 @@ To use another provider later, change `LLM_BASE_URL`, `LLM_MODEL` and `LLM_API_K
 
 ---
 
-## 4. Deploy (free)
+## 3b. Database for saved uploads (free, Neon)
 
-### Push to GitHub
+On your laptop nothing is needed: saved uploads go to a local file `backend/gulfmix.db`.
 
-```bash
-git init
-git add .
-git commit -m "GulfMix first version"
-git branch -M main
-git remote add origin https://github.com/swaym24/gulfmix.git
-git push -u origin main
-```
+For the live site:
+1. Sign up at https://neon.tech (no card) and create a project called `gulfmix`.
+2. Click **Connect** and copy the connection string (`postgresql://...`).
+3. Paste it as `DATABASE_URL` in Render (gulfmix-api → Environment). Tables are created automatically.
 
-`.gitignore` already keeps `.env`, `node_modules` and model files out of GitHub.
+Treat this string like a password: never put it on GitHub.
 
-### Backend → Hugging Face Spaces
+## 4. Deploy on Render (free)
 
-1. https://huggingface.co/new-space → name `gulfmix-api` → SDK **Docker** → **Blank** → Create.
-2. Upload everything inside `backend/` (the `app` folder, `Dockerfile`, `requirements.txt`, and `backend/README.md`, which tells Spaces how to run it).
-3. Space **Settings → Variables and secrets**, add:
-   - `MODEL_ID` = `your-hf-username/gulfmix-sentiment`
-   - `LLM_API_KEY` = your Groq key (as a **secret**)
-   - `HF_TOKEN` (secret, only if the model is private)
-   - `FRONTEND_ORIGIN` = your Vercel URL (add it after step below; use `*` until then)
-4. Wait for the build. Your API is at `https://your-hf-username-gulfmix-api.hf.space` — check `/health`.
+`render.yaml` describes both services, so Render sets everything up from GitHub.
 
-> Free Spaces sleep after a while without visitors. The first request after that takes ~1 minute to wake up.
+1. Push your latest code to GitHub.
+2. Go to https://render.com and **sign up with GitHub** (no card needed).
+3. **New → Blueprint** → connect the `Gulfmix` repo → Render reads `render.yaml`.
+4. It asks for two values:
+   - `LLM_API_KEY` = your Groq key (or leave empty for now)
+   - `MODEL_ID` = `your-hf-username/GulfMix` (or leave empty for demo mode)
+   - `DATABASE_URL` = your Neon connection string
+5. Click **Deploy Blueprint**. Two services build: **gulfmix-api** (backend, ~5 min) and **gulfmix** (website, ~2 min).
+6. Open the **gulfmix** service → its URL (e.g. `https://gulfmix.onrender.com`) is your live app.
+7. Optional, for security: in **gulfmix-api → Environment**, change `FRONTEND_ORIGIN` from `*` to your website URL.
 
-### Frontend → Vercel
+> The free API sleeps after 15 minutes without visitors. The first request after that takes about a minute to wake it up; the header shows "API offline" until then. Refresh after a minute.
 
-1. https://vercel.com/new → import the `gulfmix` repo.
-2. **Root Directory:** `frontend`. Framework: **Vite** (auto-detected).
-3. **Environment Variables:** `VITE_API_URL` = your Space URL from above.
-4. Deploy. Then put the Vercel URL into the Space's `FRONTEND_ORIGIN` and restart the Space.
-
----
+To change settings later (add the Groq key or your model): **gulfmix-api → Environment → edit → Save**. Render restarts it automatically.
 
 ## Data and credits
+
+- Business details on the Business page come from OpenStreetMap via Nominatim (© OpenStreetMap contributors, ODbL). Free, no key; the backend keeps to 1 request per second and caches results for a day.
 
 - **TUNIZI** — Tunisian Arabizi sentiment dataset, Fourati et al., CC BY 4.0
 - **Tweet Sentiment Multilingual** (CardiffNLP) — used for the prototype only (no licence stated)

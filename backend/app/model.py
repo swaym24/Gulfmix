@@ -1,13 +1,23 @@
-"""Loads the fine-tuned sentiment model.
+"""Loads the sentiment model.
 
-MODEL_ID can be a Hugging Face Hub repo ("your-name/gulfmix-sentiment") or a local folder ("../gulfmix_model").
-If it is not set, the API runs in DEMO mode with a small keyword model, so the frontend can still be built and tested.
+The server runs a small 8-bit ONNX version of the fine-tuned XLM-RoBERTa (made in the notebook's last section).
+No PyTorch needed, so it fits in Render's free 512 MB.
+
+MODEL_ID can be:
+  - a Hugging Face Hub repo:  "your-username/gulfmix-sentiment-web"
+  - a local folder:           "../gulfmix_web"
+If MODEL_ID is empty, the API runs in DEMO mode with a small keyword model.
 """
+import json
 import os
 import re
+
+import numpy as np
+
 from .text_utils import normalise
 
-LABELS = ["negative", "neutral", "positive"]
+DEFAULT_LABELS = ["negative", "neutral", "positive"]
+LABELS = DEFAULT_LABELS
 
 
 class DemoModel:
@@ -16,7 +26,7 @@ class DemoModel:
     POS = set("good great love amazing excellent fast nice friendly helpful clean zain 6ayeb 7ilo mumtaz mumtaza "
               "mashallah shukran mashkoreen ahsan ممتاز ممتازة زين حلو حلوة رائع شكرا".split())
     NEG = set("bad worst late cold rude slow expensive terrible crash crashing crashes never khayes 5arban ghalya "
-              "ghali za7ma bared مب سيء بارد متأخر غالي غالية ضعيف يعلق".split())
+              "ghali za7ma bared barid مب سيء بارد متأخر غالي غالية ضعيف يعلق".split())
     NEGATORS = {"mob", "mub", "not", "no", "ma", "مب", "ما", "مو"}
 
     def predict(self, texts):
@@ -29,41 +39,56 @@ class DemoModel:
                 if s and i > 0 and words[i - 1] in self.NEGATORS:
                     s = -s
                 score += s
-            if score > 0:
-                probs = [0.1, 0.2, 0.7]
-            elif score < 0:
-                probs = [0.7, 0.2, 0.1]
-            else:
-                probs = [0.2, 0.6, 0.2]
-            out.append(probs)
+            out.append([0.1, 0.2, 0.7] if score > 0 else [0.7, 0.2, 0.1] if score < 0 else [0.2, 0.6, 0.2])
         return out
 
 
-class TransformerModel:
-    def __init__(self, model_id):
-        import torch
-        from transformers import AutoTokenizer, AutoModelForSequenceClassification
-        self.torch = torch
-        self.name = model_id
-        self.tokenizer = AutoTokenizer.from_pretrained(model_id, token=os.getenv("HF_TOKEN"))
-        self.model = AutoModelForSequenceClassification.from_pretrained(model_id, token=os.getenv("HF_TOKEN"))
-        self.model.eval()
+class OnnxModel:
+    def __init__(self, model_id: str):
+        import onnxruntime as ort
+        from tokenizers import Tokenizer
 
-    def predict(self, texts, batch_size=32):
+        folder = model_id
+        if not os.path.isdir(model_id):
+            from huggingface_hub import snapshot_download
+            folder = snapshot_download(model_id, token=os.getenv("HF_TOKEN") or None,
+                                       allow_patterns=["onnx/model_quantized.onnx", "tokenizer.json", "config.json"])
+        self.name = model_id
+
+        with open(os.path.join(folder, "config.json")) as f:
+            cfg = json.load(f)
+        id2label = cfg.get("id2label") or {}
+        self.labels = [id2label.get(str(i), id2label.get(i, DEFAULT_LABELS[i])) for i in range(len(id2label) or 3)]
+
+        self.tok = Tokenizer.from_file(os.path.join(folder, "tokenizer.json"))
+        self.tok.enable_truncation(max_length=128)
+        self.tok.enable_padding(pad_id=cfg.get("pad_token_id", 1), pad_token="<pad>")
+
+        opts = ort.SessionOptions()
+        opts.enable_cpu_mem_arena = False          # keeps memory low on small servers
+        opts.intra_op_num_threads = 1
+        self.sess = ort.InferenceSession(os.path.join(folder, "onnx", "model_quantized.onnx"), opts,
+                                         providers=["CPUExecutionProvider"])
+
+    def predict(self, texts, batch_size=16):
         out = []
-        with self.torch.no_grad():
-            for i in range(0, len(texts), batch_size):
-                enc = self.tokenizer([normalise(t) for t in texts[i:i + batch_size]], truncation=True,
-                                     max_length=128, padding=True, return_tensors="pt")
-                probs = self.torch.softmax(self.model(**enc).logits, dim=-1).tolist()
-                out.extend(probs)
+        for i in range(0, len(texts), batch_size):
+            enc = self.tok.encode_batch([normalise(t) for t in texts[i:i + batch_size]])
+            ids = np.array([e.ids for e in enc], dtype=np.int64)
+            mask = np.array([e.attention_mask for e in enc], dtype=np.int64)
+            logits = self.sess.run(["logits"], {"input_ids": ids, "attention_mask": mask})[0]
+            e = np.exp(logits - logits.max(axis=1, keepdims=True))
+            out.extend((e / e.sum(axis=1, keepdims=True)).tolist())
         return out
 
 
 def load_model():
+    global LABELS
     model_id = os.getenv("MODEL_ID", "").strip()
     if not model_id:
         print("MODEL_ID not set -> DEMO mode (keyword model)")
         return DemoModel(), True
     print(f"Loading model {model_id} ...")
-    return TransformerModel(model_id), False
+    m = OnnxModel(model_id)
+    LABELS = m.labels
+    return m, False

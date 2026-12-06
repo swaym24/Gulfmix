@@ -1,26 +1,33 @@
 @import "tailwindcss";
 
 @theme {
-  --font-sans: "Readex Pro", system-ui, sans-serif;
-  --color-paper: #eef3f1;
-  --color-card: #f8fbfa;
-  --color-ink: #14302b;
-  --color-ink-soft: #4d6862;
-  --color-line: #c9d6d1;
-  --color-sea: #1f8a70;
-  --color-crimson: #b3263e;
-  --color-stone: #8a9a96;
-  --color-date: #f2c14e;
-  --color-tide: #cfe6df;
+  --font-sans: "IBM Plex Sans", "IBM Plex Sans Arabic", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-display: "Barlow Condensed", "IBM Plex Sans Arabic", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
+  --color-paper: #141414;     /* page: charcoal */
+  --color-card: #1c1c1c;      /* cards */
+  --color-well: #232323;      /* light shaded boxes */
+  --color-ink: #e8edeb;       /* main text */
+  --color-ink-soft: #9aa5a0;  /* supporting text */
+  --color-line: #2c2c2c;
+  --color-sea: #6fae98;       /* positive */
+  --color-crimson: #d98a90;   /* negative */
+  --color-stone: #6b7772;     /* neutral */
+  --color-date: #ebd49a;      /* Arabizi highlighter yellow */
+  --color-tide: #243f37;      /* Arabic script tint */
 }
 
-html { background: var(--color-paper); color: var(--color-ink); }
+html { background: var(--color-paper); color: var(--color-ink); color-scheme: dark; }
 body { font-family: var(--font-sans); -webkit-font-smoothing: antialiased; }
+h1, h2, h3, .font-display { font-family: var(--font-display); letter-spacing: 0.005em; }
 
 /* Script highlighting: the signature of the product */
 .mark-arabizi {
-  background: linear-gradient(180deg, transparent 55%, color-mix(in srgb, var(--color-date) 75%, transparent) 55%);
+  /* soft highlighter band on the lower part of the word */
+  background: linear-gradient(180deg, transparent 58%, color-mix(in srgb, var(--color-date) 45%, transparent) 58%);
   border-radius: 2px;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
 }
 .mark-arabic {
   background: color-mix(in srgb, var(--color-tide) 85%, transparent);
@@ -33,3 +40,12 @@ body { font-family: var(--font-sans); -webkit-font-smoothing: antialiased; }
 @keyframes ink-in { from { opacity: 0; filter: blur(2px); } to { opacity: 1; filter: blur(0); } }
 .ink-in span { animation: ink-in 420ms ease-out both; }
 @media (prefers-reduced-motion: reduce) { .ink-in span { animation: none; } }
+
+/* "// label" eyebrow, code-style */
+.eyebrow { font-family: var(--font-mono); font-size: 13px; color: var(--color-ink-soft); display: flex; align-items: center; gap: 10px; }
+.eyebrow::before { content: ""; width: 28px; height: 2px; background: var(--color-date); border-radius: 2px; }
+
+/* typing caret for the demo window */
+@keyframes caret { 50% { opacity: 0; } }
+.caret { display: inline-block; width: 2px; height: 1.1em; background: var(--color-ink); vertical-align: -0.15em; margin-left: 2px; animation: caret 1s steps(1) infinite; }
+@media (prefers-reduced-motion: reduce) { .caret { animation: none; } }

@@ -20,3 +20,10 @@ gulfmix_ckpt/
 data/
 
 .DS_Store
+
+# exported web model
+gulfmix_web/
+*.onnx
+
+# local database
+*.db

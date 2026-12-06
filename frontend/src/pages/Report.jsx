@@ -51,7 +51,7 @@ export default function Report({ batch, business, goToReviews }) {
   if (!batch) {
     return (
       <section className="max-w-2xl">
-        <h1 className="text-[34px] font-semibold leading-[1.1] tracking-tight sm:text-[44px]">Your weekly report starts with your reviews.</h1>
+        <h1 className="text-[40px] font-semibold leading-[1.02] sm:text-[52px]">Your weekly report starts with your reviews.</h1>
         <p className="mt-3 text-[17px] text-ink-soft">Upload this week's reviews first. Then GulfMix writes a short report: what went wrong, what customers loved, and what to do next week.</p>
         <Button className="mt-8" onClick={goToReviews}>Upload reviews</Button>
       </section>
@@ -60,7 +60,7 @@ export default function Report({ batch, business, goToReviews }) {
 
   return (
     <section className="max-w-[70ch]">
-      <h1 className="text-[34px] font-semibold leading-[1.1] tracking-tight sm:text-[44px]">Weekly report</h1>
+      <h1 className="text-[40px] font-semibold leading-[1.02] sm:text-[52px]">Weekly report</h1>
       <p className="mt-3 text-[17px] text-ink-soft">
         Based on {batch.total} reviews{business ? ` for ${business}` : ""}. Written by AI from your reviews only; check it before sharing.
       </p>

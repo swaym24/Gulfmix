@@ -94,3 +94,25 @@ async def weekly_summary(reviews: list[dict], business: str) -> str:
               "3) what customers like, 4) three concrete actions for next week. Use short bullet points. "
               "Only use what is in the reviews.")
     return await _chat(system, f"Business: {business or 'our business'}\nReviews:\n{lines}", max_tokens=700)
+
+
+LANGUAGES = ["English", "Arabic", "Hindi", "Urdu", "Marathi", "Malayalam", "Tamil", "Bengali", "Tagalog", "Russian", "French"]
+
+
+async def translate_many(texts: list[str], language: str = "English") -> list[str]:
+    """Translations into `language`, same order. Arabizi is read as Gulf Arabic."""
+    if language not in LANGUAGES:
+        language = "English"
+    if not texts:
+        return []
+    listing = "\n".join(f"{i}: {t}" for i, t in enumerate(texts))
+    system = (f"Translate each customer review into natural, plain {language}, written in its usual script. "
+              "Reviews may be Gulf Arabic, Arabizi "
+              "(Arabic in Latin letters, numbers as letters: 3=ع 7=ح 5=خ 6=ط 9=ص 2=ء), Urdu, Hindi or mixed with English. "
+              f"Keep the meaning and tone; do not add anything. If a review is already in {language}, return it unchanged. "
+              'Answer only JSON: {"translations": ["...", ...]} in the same order.')
+    data = json.loads(await _chat(system, listing, max_tokens=200 + 120 * len(texts), json_mode=True))
+    out = [str(t) for t in data.get("translations", [])]
+    if len(out) != len(texts):
+        raise RuntimeError("The translation came back incomplete. Try again.")
+    return out

@@ -1,24 +1,40 @@
 import { useState } from "react";
-import { api } from "../lib/api";
+import { api, loadPref, savePref } from "../lib/api";
 import { EXAMPLES, SENTIMENT_STYLE, STYLE_LABEL } from "../lib/samples";
 import { Button, ErrorNote, MarkedText, ScriptLegend, SentimentBar } from "../components/ui";
 import ReplyBox from "../components/ReplyBox";
 
-export default function CheckReview({ business }) {
+const LANGUAGES = ["English", "Arabic", "Hindi", "Urdu", "Marathi", "Malayalam", "Tamil", "Bengali", "Tagalog", "Russian", "French"];
+
+export default function CheckReview({ business, aiEnabled }) {
   const [text, setText] = useState("");
   const [result, setResult] = useState(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [english, setEnglish] = useState({ text: "", busy: false, error: "" });
+  const [lang, setLang] = useState(() => loadPref("gulfmix.lang", "English"));
 
   async function check(value = text) {
     if (!value.trim()) return;
-    setBusy(true); setError("");
+    setBusy(true); setError(""); setEnglish({ text: "", busy: false, error: "" });
     try {
-      setResult(await api.analyze(value));
+      const r = await api.analyze(value);
+      setResult(r);
+      if (aiEnabled && (r.style !== "english" || lang !== "English")) translate(r.text);
     } catch (e) {
       setError(e.message); setResult(null);
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function translate(value, language = lang) {
+    setEnglish({ text: "", busy: true, error: "" });
+    try {
+      const [t] = (await api.translate([value], language)).translations;
+      setEnglish({ text: t, busy: false, error: "" });
+    } catch (e) {
+      setEnglish({ text: "", busy: false, error: e.message });
     }
   }
 
@@ -27,8 +43,8 @@ export default function CheckReview({ business }) {
   return (
     <div className="grid gap-10 lg:grid-cols-[minmax(0,1fr)_320px]">
       <section aria-labelledby="check-title">
-        <h1 id="check-title" className="max-w-[18ch] text-[34px] font-semibold leading-[1.1] tracking-tight sm:text-[44px]">
-          Paste a review the way your customer wrote it.
+        <h1 id="check-title" className="max-w-[22ch] text-[40px] font-semibold leading-[1.02] sm:text-[52px]">
+          Know what every customer means.
         </h1>
         <p className="mt-3 max-w-[60ch] text-[17px] text-ink-soft">
           English, Arabic, Arabizi or all three in one line. GulfMix reads it and tells you how they feel and what it's about.
@@ -68,6 +84,36 @@ export default function CheckReview({ business }) {
         </form>
         <ErrorNote>{error}</ErrorNote>
 
+        {result && (
+          <div className="mt-4 rounded-xl bg-well/70 px-4 py-3 text-[14px] text-ink-soft">
+            <label className="flex flex-wrap items-center gap-2">
+              Translation
+              <select
+                value={lang}
+                onChange={(e) => {
+                  setLang(e.target.value); savePref("gulfmix.lang", e.target.value);
+                  if (aiEnabled) translate(result.text, e.target.value);
+                }}
+                aria-label="Translate to"
+                className="rounded-full border border-line bg-card px-2.5 py-0.5 text-[13px] text-ink focus:border-ink focus:outline-none"
+              >
+                {LANGUAGES.map((l) => <option key={l}>{l}</option>)}
+              </select>
+            </label>
+            {english.text ? (
+              <p dir="auto" className="mt-1.5 text-[15px] leading-relaxed text-ink">{english.text}</p>
+            ) : english.busy ? (
+              <p className="mt-1.5">Translating…</p>
+            ) : english.error ? (
+              <p className="mt-1.5 text-crimson">{english.error}</p>
+            ) : aiEnabled ? (
+              <button className="mt-1.5 underline underline-offset-2 hover:text-ink" onClick={() => translate(result.text)}>Translate this review</button>
+            ) : (
+              <p className="mt-1.5">Add the AI key to see translations.</p>
+            )}
+          </div>
+        )}
+
         {!result && (
           <div className="mt-10">
             <h2 className="text-[15px] font-medium text-ink-soft">Or try one of these</h2>
@@ -92,7 +138,7 @@ export default function CheckReview({ business }) {
         {result ? (
           <div>
             <p className="text-[15px] text-ink-soft">The customer feels</p>
-            <p className={`text-[52px] font-semibold leading-none tracking-tight ${s.text}`}>{s.label}</p>
+            <p className={`text-[48px] font-medium leading-none tracking-tight ${s.text}`}>{s.label}</p>
             <p className="mt-2 text-[15px] text-ink-soft">{Math.round(result.confidence * 100)}% sure</p>
 
             <div className="mt-6 space-y-2">

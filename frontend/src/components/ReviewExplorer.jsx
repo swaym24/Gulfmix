@@ -1,0 +1,168 @@
+import { useMemo, useState } from "react";
+import { api, loadPref, savePref } from "../lib/api";
+import { SENTIMENT_STYLE, STYLE_LABEL } from "../lib/samples";
+import { Button, ErrorNote } from "./ui";
+
+export const LANGUAGES = ["English", "Arabic", "Hindi", "Urdu", "Marathi", "Malayalam", "Tamil", "Bengali", "Tagalog", "Russian", "French"];
+const PAGE = 50;
+
+function Pill({ active, onClick, children }) {
+  return (
+    <button
+      onClick={onClick}
+      aria-pressed={active}
+      className={`rounded-full px-3.5 py-1.5 text-[14px] transition-colors ${active ? "bg-ink text-paper" : "border border-line bg-card text-ink-soft hover:text-ink"}`}
+    >
+      {children}
+    </button>
+  );
+}
+
+/** Every review in the batch, with filters, translation and an AI summary of what's shown. */
+export default function ReviewExplorer({ rows, business, aiEnabled }) {
+  const [sentiment, setSentiment] = useState("all");
+  const [topic, setTopic] = useState("all");
+  const [style, setStyle] = useState("all");
+  const [query, setQuery] = useState("");
+  const [shown, setShown] = useState(PAGE);
+  const [lang, setLang] = useState(() => loadPref("gulfmix.lang", "English"));
+  const [translations, setTranslations] = useState({});   // `${lang}|${text}` -> translation
+  const [busy, setBusy] = useState("");
+  const [summary, setSummary] = useState("");
+  const [error, setError] = useState("");
+
+  const counts = useMemo(() => rows.reduce((a, r) => ({ ...a, [r.sentiment]: (a[r.sentiment] || 0) + 1 }), {}), [rows]);
+  const topics = useMemo(() => [...new Set(rows.map((r) => r.topic))].sort(), [rows]);
+  const styles = useMemo(() => [...new Set(rows.map((r) => r.style))].sort(), [rows]);
+
+  const filtered = useMemo(() => rows.filter((r) =>
+    (sentiment === "all" || r.sentiment === sentiment) &&
+    (topic === "all" || r.topic === topic) &&
+    (style === "all" || r.style === style) &&
+    (!query.trim() || r.text.toLowerCase().includes(query.trim().toLowerCase()))
+  ), [rows, sentiment, topic, style, query]);
+
+  const topTopic = useMemo(() => {
+    const c = {};
+    filtered.forEach((r) => { c[r.topic] = (c[r.topic] || 0) + 1; });
+    return Object.entries(c).sort((a, b) => b[1] - a[1])[0];
+  }, [filtered]);
+
+  const visible = filtered.slice(0, shown);
+  const key = (t) => `${lang}|${t}`;
+
+  async function translateVisible() {
+    const todo = visible.map((r) => r.text).filter((t) => !translations[key(t)]).slice(0, PAGE);
+    if (!todo.length) return;
+    setBusy("translate"); setError("");
+    try {
+      const { translations: out } = await api.translate(todo, lang);
+      setTranslations((prev) => ({ ...prev, ...Object.fromEntries(todo.map((t, i) => [key(t), out[i]])) }));
+    } catch (e) { setError(e.message); } finally { setBusy(""); }
+  }
+
+  async function summarise() {
+    setBusy("summary"); setError(""); setSummary("");
+    try {
+      const reviews = filtered.slice(0, 150).map(({ text, sentiment: s, topic: t }) => ({ text, sentiment: s, topic: t }));
+      setSummary((await api.summary({ reviews, business })).summary);
+    } catch (e) { setError(e.message); } finally { setBusy(""); }
+  }
+
+  const reset = (fn) => (v) => { fn(v); setShown(PAGE); setSummary(""); };
+  const describe = sentiment === "all" ? "" : `${SENTIMENT_STYLE[sentiment].label.toLowerCase()} `;
+
+  return (
+    <section aria-labelledby="explore-title">
+      <h2 id="explore-title" className="text-[26px] font-semibold">Every review</h2>
+      <p className="mt-1 text-[15px] text-ink-soft">Filter by feeling, topic or language, translate them, or get a summary of just these.</p>
+
+      <div className="mt-6 flex flex-wrap items-center gap-2" role="group" aria-label="Filter by feeling">
+        <Pill active={sentiment === "all"} onClick={() => reset(setSentiment)("all")}>All {rows.length}</Pill>
+        {["negative", "neutral", "positive"].map((s) => (
+          <Pill key={s} active={sentiment === s} onClick={() => reset(setSentiment)(s)}>
+            <span className={`mr-1.5 inline-block h-2 w-2 rounded-full ${SENTIMENT_STYLE[s].bg}`} aria-hidden />
+            {SENTIMENT_STYLE[s].label} {counts[s] || 0}
+          </Pill>
+        ))}
+      </div>
+
+      <div className="mt-3 flex flex-wrap items-center gap-3 text-[14px]">
+        <label className="flex items-center gap-2 text-ink-soft">
+          Topic
+          <select value={topic} onChange={(e) => reset(setTopic)(e.target.value)} className="rounded-full border border-line bg-card px-3 py-1.5 capitalize text-ink">
+            <option value="all">All topics</option>
+            {topics.map((t) => <option key={t} value={t}>{t}</option>)}
+          </select>
+        </label>
+        <label className="flex items-center gap-2 text-ink-soft">
+          Written in
+          <select value={style} onChange={(e) => reset(setStyle)(e.target.value)} className="rounded-full border border-line bg-card px-3 py-1.5 text-ink">
+            <option value="all">Any language</option>
+            {styles.map((s) => <option key={s} value={s}>{STYLE_LABEL[s] || s}</option>)}
+          </select>
+        </label>
+        <input
+          value={query}
+          onChange={(e) => reset(setQuery)(e.target.value)}
+          placeholder="Search words, e.g. delivery or bared"
+          aria-label="Search these reviews"
+          className="w-64 rounded-full border border-line bg-card px-4 py-1.5 text-ink focus:border-ink focus:outline-none"
+        />
+      </div>
+
+      <div className="mt-6 flex flex-wrap items-center justify-between gap-4 border-y border-line py-4">
+        <p className="text-[16px]">
+          <b>{filtered.length}</b> {describe}{filtered.length === 1 ? "review" : "reviews"}
+          {topTopic && filtered.length > 1 ? <span className="text-ink-soft">, mostly about <b className="capitalize text-ink">{topTopic[0]}</b> ({topTopic[1]})</span> : null}
+        </p>
+        <div className="flex flex-wrap items-center gap-2">
+          <label className="flex items-center gap-2 text-[14px] text-ink-soft">
+            Translate to
+            <select value={lang} onChange={(e) => { setLang(e.target.value); savePref("gulfmix.lang", e.target.value); }} className="rounded-full border border-line bg-card px-3 py-1.5 text-ink">
+              {LANGUAGES.map((l) => <option key={l}>{l}</option>)}
+            </select>
+          </label>
+          <Button variant="quiet" className="!px-3.5 !py-1.5 text-[14px]" onClick={translateVisible} disabled={!aiEnabled || busy || !filtered.length}>
+            {busy === "translate" ? "Translating…" : "Translate"}
+          </Button>
+          <Button className="!px-3.5 !py-1.5 text-[14px]" onClick={summarise} disabled={!aiEnabled || busy || !filtered.length}>
+            {busy === "summary" ? "Summarising…" : "Summarise these"}
+          </Button>
+        </div>
+      </div>
+      {!aiEnabled && <p className="mt-2 text-[13px] text-ink-soft">Translate and Summarise need the AI key in the backend settings.</p>}
+      <ErrorNote>{error}</ErrorNote>
+
+      {summary && (
+        <div className="mt-5 rounded-2xl border border-sea/40 bg-sea/5 p-5 text-[15.5px] leading-relaxed">
+          <p className="mb-2 font-medium">Summary of these {filtered.length} {describe}reviews</p>
+          {summary.split("\n").filter((l) => l.trim()).map((l, i) => <p key={i}>{l.replace(/\*\*/g, "")}</p>)}
+        </div>
+      )}
+
+      <ul className="mt-2 divide-y divide-line">
+        {visible.map((r, i) => {
+          const t = translations[key(r.text)];
+          return (
+            <li key={i} className="grid gap-1 py-4 sm:grid-cols-[minmax(0,1fr)_auto] sm:gap-6">
+              <div className="min-w-0">
+                <p dir="auto" className="text-[16.5px] leading-relaxed">{r.text}</p>
+                {t && t !== r.text && <p dir="auto" className="mt-1 text-[15px] text-ink-soft">{lang}: {t}</p>}
+              </div>
+              <div className="flex items-center gap-3 font-mono text-[12.5px] text-ink-soft">
+                <span className="flex items-center gap-1.5"><i aria-hidden className={`h-2 w-2 rounded-full ${SENTIMENT_STYLE[r.sentiment].bg}`} />{r.sentiment}</span>
+                <span className="capitalize">{r.topic}</span>
+                <span>{STYLE_LABEL[r.style] || r.style}</span>
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+      {!filtered.length && <p className="py-6 text-[15px] text-ink-soft">No reviews match these filters. Try "All" or clear the search.</p>}
+      {filtered.length > shown && (
+        <Button variant="quiet" className="mt-4" onClick={() => setShown(shown + PAGE)}>Show {Math.min(PAGE, filtered.length - shown)} more</Button>
+      )}
+    </section>
+  );
+}

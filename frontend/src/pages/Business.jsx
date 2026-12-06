@@ -1,0 +1,134 @@
+import { useEffect, useState } from "react";
+import { api } from "../lib/api";
+import { Button, ErrorNote } from "../components/ui";
+
+const DAYS = { Mo: "Mon", Tu: "Tue", We: "Wed", Th: "Thu", Fr: "Fri", Sa: "Sat", Su: "Sun", PH: "Public holidays" };
+const prettyHours = (h) =>
+  h.replace(/\b(Mo|Tu|We|Th|Fr|Sa|Su|PH)\b/g, (d) => DAYS[d]).replace(/-/g, "–").split(/\s*;\s*/);
+
+const linkButton = "inline-flex items-center rounded-full bg-ink px-5 py-2.5 text-[15px] font-medium text-paper transition-colors hover:bg-sea";
+
+const googleMaps = (q) => `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(q)}`;
+
+function mapUrl(p) {
+  const d = 0.004;
+  const bbox = [p.lon - d, p.lat - d * 0.7, p.lon + d, p.lat + d * 0.7].join(",");
+  return `https://www.openstreetmap.org/export/embed.html?bbox=${bbox}&layer=mapnik&marker=${p.lat},${p.lon}`;
+}
+
+function Detail({ label, children }) {
+  if (!children) return null;
+  return (
+    <div className="grid grid-cols-[110px_minmax(0,1fr)] gap-4 border-b border-line py-3">
+      <dt className="text-[14px] text-ink-soft">{label}</dt>
+      <dd className="text-[16px]">{children}</dd>
+    </div>
+  );
+}
+
+/** Opened from the Business search in the header: real details from OpenStreetMap, plus links to the reviews. */
+export default function Business({ query, analyseReviews }) {
+  const [state, setState] = useState({ loading: true, places: [], attribution: "" });
+  const [picked, setPicked] = useState(0);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    let cancelled = false;
+    setState({ loading: true, places: [], attribution: "" }); setPicked(0); setError("");
+    api.places(query)
+      .then((r) => !cancelled && setState({ loading: false, places: r.places, attribution: r.attribution }))
+      .catch((e) => { if (!cancelled) { setError(e.message); setState({ loading: false, places: [], attribution: "" }); } });
+    return () => { cancelled = true; };
+  }, [query]);
+
+  const p = state.places[picked];
+  const reviewsLink = googleMaps(p ? `${p.name} ${p.address}` : `${query} Dubai`);
+
+  if (state.loading) return <p className="text-[17px] text-ink-soft">Looking up {query}…</p>;
+
+  if (!p) {
+    return (
+      <section className="max-w-3xl">
+        <h1 className="text-[40px] font-semibold leading-[1.05] sm:text-[52px]">{query}</h1>
+        <ErrorNote>{error}</ErrorNote>
+        {!error && (
+          <p className="mt-3 max-w-[60ch] text-[17px] text-ink-soft">
+            OpenStreetMap doesn't list a business called "{query}" in the UAE yet. Check the spelling, or find it on Google Maps.
+          </p>
+        )}
+        <div className="mt-6 flex flex-wrap gap-3">
+          <a href={reviewsLink} target="_blank" rel="noreferrer" className={linkButton}>Find it on Google Maps<span className="sr-only"> (opens a new tab)</span></a>
+          <Button variant="quiet" onClick={analyseReviews}>Analyse their reviews</Button>
+        </div>
+      </section>
+    );
+  }
+
+  const subtitle = [p.kind && p.kind[0].toUpperCase() + p.kind.slice(1), p.area].filter(Boolean).join(" in ");
+
+  return (
+    <div>
+      <section>
+        <h1 className="text-[40px] font-semibold leading-[1.02] sm:text-[56px]">{p.name}</h1>
+        {p.name_ar && <p dir="rtl" lang="ar" className="mt-1 w-fit text-[22px] text-ink-soft">{p.name_ar}</p>}
+        {subtitle && <p className="mt-2 text-[17px] text-ink-soft">{subtitle}</p>}
+      </section>
+
+      <div className="mt-10 grid gap-10 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)]">
+        <section aria-labelledby="details-title">
+          <h2 id="details-title" className="sr-only">Details</h2>
+          <dl className="border-t border-line">
+            <Detail label="Address">{p.address}</Detail>
+            <Detail label="Type">{[p.kind, p.cuisine].filter(Boolean).join(", ")}</Detail>
+            <Detail label="Phone">{p.phone && <a className="underline underline-offset-4" href={`tel:${p.phone.replace(/\s/g, "")}`}>{p.phone}</a>}</Detail>
+            <Detail label="Website">{p.website && <a className="break-all underline underline-offset-4" href={p.website} target="_blank" rel="noreferrer">{p.website.replace(/^https?:\/\/(www\.)?/, "").replace(/\/$/, "")}</a>}</Detail>
+            <Detail label="Instagram">{p.instagram}</Detail>
+            <Detail label="Hours">{p.opening_hours && prettyHours(p.opening_hours).map((line) => <span key={line} className="block">{line}</span>)}</Detail>
+          </dl>
+
+          <div className="mt-6 flex flex-wrap gap-3">
+            <a href={reviewsLink} target="_blank" rel="noreferrer" className={linkButton}>Read their reviews on Google Maps<span className="sr-only"> (opens a new tab)</span></a>
+            <Button variant="quiet" onClick={analyseReviews}>Analyse their reviews</Button>
+          </div>
+          <p className="mt-3 max-w-[60ch] text-[14px] text-ink-soft">
+            Copy reviews from Google Maps, then use Analyse their reviews to paste them into GulfMix.
+          </p>
+        </section>
+
+        <section aria-label="Map">
+          <iframe
+            title={`Map showing ${p.name}`}
+            src={mapUrl(p)}
+            loading="lazy"
+            className="h-[340px] w-full rounded-2xl border border-line bg-well"
+          />
+          <a href={p.osm_url} target="_blank" rel="noreferrer" className="mt-2 inline-block text-[13px] text-ink-soft underline underline-offset-4">
+            See it on OpenStreetMap
+          </a>
+        </section>
+      </div>
+
+      {state.places.length > 1 && (
+        <section aria-labelledby="branches-title" className="mt-12">
+          <h2 id="branches-title" className="text-[26px] font-semibold">Other places matching "{query}"</h2>
+          <ul className="mt-4 divide-y divide-line border-y border-line">
+            {state.places.map((x, i) => (
+              <li key={x.id}>
+                <button
+                  onClick={() => { setPicked(i); window.scrollTo({ top: 0, behavior: "smooth" }); }}
+                  aria-current={i === picked ? "true" : undefined}
+                  className={`flex w-full flex-wrap items-baseline justify-between gap-x-6 gap-y-1 py-3 text-left hover:text-sea ${i === picked ? "text-sea" : ""}`}
+                >
+                  <span className="text-[16px] font-medium">{x.name}</span>
+                  <span className="text-[14px] text-ink-soft">{x.address}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
+      <p className="mt-10 text-[13px] text-ink-soft">{state.attribution}</p>
+    </div>
+  );
+}
