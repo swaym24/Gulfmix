@@ -21,6 +21,7 @@ from . import ai  # noqa: E402  (needs env loaded first)
 from . import db  # noqa: E402
 from . import model as model_mod  # noqa: E402
 from . import places  # noqa: E402
+from . import google_reviews  # noqa: E402
 from .text_utils import detect_style, tokens_with_script  # noqa: E402
 
 app = FastAPI(title="GulfMix Sentiment API", version="1.0")
@@ -81,7 +82,7 @@ def _result(text, probs, topic):
 @app.get("/health")
 def health():
     return {"status": "ok", "model": MODEL.name, "demo_mode": DEMO, "ai_enabled": ai.ai_enabled(),
-            "database": db.kind() if DB_OK else None}
+            "database": db.kind() if DB_OK else None, "auto_reviews": google_reviews.enabled()}
 
 
 @app.post("/analyze")
@@ -249,7 +250,58 @@ def rename_workspace(body: WorkspaceIn, x_workspace_key: Optional[str] = Header(
 @app.get("/history")
 def history(x_workspace_key: Optional[str] = Header(default=None)):
     ws = _need_ws(x_workspace_key)
-    return {"uploads": db.list_uploads(ws["id"]), "topics": db.topic_trend(ws["id"]), "compare": db.compare(ws["id"])}
+    return {"business": ws.get("business", ""), "uploads": db.list_uploads(ws["id"]), "topics": db.topic_trend(ws["id"], ws.get("business", "")),
+            "compare": db.compare(ws["id"]), "searches": db.list_searches(ws["id"])}
+
+
+class FetchIn(BaseModel):
+    name: str = Field(..., min_length=1, max_length=120)
+    address: str = Field("", max_length=300)
+    mine: bool = False          # True when these are my own business's reviews
+
+
+@app.post("/reviews/fetch-and-analyze")
+async def fetch_and_analyze(body: FetchIn, x_workspace_key: Optional[str] = Header(default=None)):
+    """Get the business's latest Google reviews and analyse them in one step, no copy and paste."""
+    try:
+        got = await google_reviews.fetch(body.name.strip(), body.address.strip())
+    except google_reviews.ReviewsError as e:
+        raise HTTPException(503, str(e))
+    except Exception as e:
+        print("Review fetch failed:", e)
+        raise HTTPException(502, "Couldn't fetch reviews just now. Try again in a minute, or paste them instead.")
+    if not got["reviews"]:
+        raise HTTPException(404, f"{got['place']['name']} has no written Google reviews to analyse yet.")
+    owner = "" if body.mine else body.name.strip()
+    label = f"{body.name.strip()} (Google reviews)"
+    ws = _workspace_or_none(x_workspace_key)
+    if ws:
+        try:
+            db.delete_uploads_with_label(ws["id"], label)     # keep only the newest fetch per business
+        except Exception as e:
+            print("Couldn't remove the older fetch:", e)
+    batch = await _analyze_many([r["text"] for r in got["reviews"]], x_workspace_key, label, owner)
+    batch["place"] = got["place"]
+    return batch
+
+
+class SearchIn(BaseModel):
+    name: str = Field(..., min_length=1, max_length=120)
+    address: str = Field("", max_length=300)
+
+
+@app.post("/searches")
+def add_search(body: SearchIn, x_workspace_key: Optional[str] = Header(default=None)):
+    ws = _need_ws(x_workspace_key)
+    return db.save_search(ws["id"], body.name, body.address)
+
+
+@app.delete("/searches/{search_id}")
+def remove_search(search_id: int, x_workspace_key: Optional[str] = Header(default=None)):
+    ws = _need_ws(x_workspace_key)
+    if not db.delete_search(ws["id"], search_id):
+        raise HTTPException(404, "Not found.")
+    return {"deleted": search_id}
 
 
 @app.get("/history/search")

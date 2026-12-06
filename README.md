@@ -108,6 +108,19 @@ Treat this string like a password: never put it on GitHub.
 
 To change settings later (add the Groq key or your model): **gulfmix-api → Environment → edit → Save**. Render restarts it automatically.
 
+## Automatic competitor reviews (optional, free)
+
+Click **Analyse** in History (or on a Business page) and GulfMix fetches that business's newest Google reviews,
+analyses them and saves them, with no copying.
+
+1. Sign up free at [serpapi.com](https://serpapi.com) (no card). The free plan has 250 searches a month.
+2. Copy your API key and add it to `backend/.env` as `SERPAPI_KEY=...` (and on Render: gulfmix-api, then Environment).
+3. Restart the backend.
+
+Each business uses 2 searches (about 125 businesses a month), and results are cached for 6 hours.
+Without a key, or when the month's searches run out, GulfMix shows a paste box instead.
+Note: SerpApi collects public Google reviews; check Google's terms before using this commercially.
+
 ## Data and credits
 
 - Business details on the Business page come from OpenStreetMap via Nominatim (© OpenStreetMap contributors, ODbL). Free, no key; the backend keeps to 1 request per second and caches results for a day.

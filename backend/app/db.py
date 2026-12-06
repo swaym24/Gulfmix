@@ -47,6 +47,14 @@ reviews = Table(
     Column("style", String(16), nullable=False),
     Column("topic", String(40), nullable=False),
 )
+searches = Table(
+    "searches", meta,
+    Column("id", Integer, primary_key=True),
+    Column("workspace_id", Integer, ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False, index=True),
+    Column("name", String(120), nullable=False),
+    Column("address", String(300), nullable=False, default=""),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+)
 
 
 def _url():
@@ -146,13 +154,14 @@ def delete_upload(ws_id: int, upload_id: int) -> bool:
     return res.rowcount > 0
 
 
-def topic_trend(ws_id: int) -> list[dict]:
-    """Negative share per topic across all saved uploads."""
+def topic_trend(ws_id: int, my_name: str = "") -> list[dict]:
+    """Feeling per topic across my business's saved uploads."""
     with engine.connect() as c:
         rows = c.execute(
             select(reviews.c.topic, reviews.c.sentiment, func.count().label("n"))
             .select_from(reviews.join(uploads, reviews.c.upload_id == uploads.c.id))
-            .where(uploads.c.workspace_id == ws_id, uploads.c.owner == "")   # my business only
+            .where(uploads.c.workspace_id == ws_id,
+                   func.lower(uploads.c.owner).in_(["", my_name.strip().lower()]))   # my business only
             .group_by(reviews.c.topic, reviews.c.sentiment)
         ).all()
     out = {}
@@ -202,3 +211,33 @@ def search_reviews(ws_id: int, q: str = "", owner: Optional[str] = None, sentime
     with engine.connect() as c:
         rows = c.execute(stmt).mappings().all()
     return [{**dict(r), "created_at": r["created_at"].isoformat()} for r in rows]
+
+
+def save_search(ws_id: int, name: str, address: str = "") -> dict:
+    """Remember a business looked up from the header search. Searching it again moves it to the top."""
+    name, address = name.strip()[:120], address.strip()[:300]
+    with engine.begin() as c:
+        c.execute(delete(searches).where(searches.c.workspace_id == ws_id, func.lower(searches.c.name) == name.lower()))
+        new_id = c.execute(insert(searches).values(workspace_id=ws_id, name=name, address=address,
+                                                   created_at=_now())).inserted_primary_key[0]
+    return {"id": new_id, "name": name, "address": address}
+
+
+def list_searches(ws_id: int, limit: int = 50) -> list[dict]:
+    with engine.connect() as c:
+        rows = c.execute(select(searches).where(searches.c.workspace_id == ws_id)
+                         .order_by(searches.c.created_at.desc()).limit(limit)).mappings().all()
+    return [{"id": r["id"], "name": r["name"], "address": r["address"],
+             "created_at": r["created_at"].isoformat()} for r in rows]
+
+
+def delete_search(ws_id: int, search_id: int) -> bool:
+    with engine.begin() as c:
+        n = c.execute(delete(searches).where(searches.c.workspace_id == ws_id, searches.c.id == search_id)).rowcount
+    return n > 0
+
+
+def delete_uploads_with_label(ws_id: int, label: str) -> int:
+    """Used before saving fresh Google reviews, so 'Analyse again' replaces the old result instead of doubling it."""
+    with engine.begin() as c:
+        return c.execute(delete(uploads).where(uploads.c.workspace_id == ws_id, uploads.c.label == label)).rowcount

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
-import { api } from "../lib/api";
+import { api, ensureWorkspace } from "../lib/api";
 import { Button, ErrorNote } from "../components/ui";
+import InstantAnalysis from "../components/InstantAnalysis";
 
 const DAYS = { Mo: "Mon", Tu: "Tue", We: "Wed", Th: "Thu", Fr: "Fri", Sa: "Sat", Su: "Sun", PH: "Public holidays" };
 const prettyHours = (h) =>
@@ -27,19 +28,30 @@ function Detail({ label, children }) {
 }
 
 /** Opened from the Business search in the header: real details from OpenStreetMap, plus links to the reviews. */
-export default function Business({ query, analyseReviews }) {
+export default function Business({ query, dbAvailable, autoReviews, business, aiEnabled }) {
   const [state, setState] = useState({ loading: true, places: [], attribution: "" });
   const [picked, setPicked] = useState(0);
   const [error, setError] = useState("");
+  const [analysing, setAnalysing] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
-    setState({ loading: true, places: [], attribution: "" }); setPicked(0); setError("");
+    setState({ loading: true, places: [], attribution: "" }); setPicked(0); setError(""); setAnalysing(false);
     api.places(query)
-      .then((r) => !cancelled && setState({ loading: false, places: r.places, attribution: r.attribution }))
-      .catch((e) => { if (!cancelled) { setError(e.message); setState({ loading: false, places: [], attribution: "" }); } });
+      .then((r) => {
+        if (cancelled) return;
+        setState({ loading: false, places: r.places, attribution: r.attribution });
+        remember(r.places[0]);
+      })
+      .catch((e) => { if (!cancelled) { setError(e.message); setState({ loading: false, places: [], attribution: "" }); remember(null); } });
     return () => { cancelled = true; };
   }, [query]);
+
+  // add this business to History (needs the database)
+  function remember(place) {
+    if (!dbAvailable) return;
+    ensureWorkspace().then(() => api.addSearch(place?.name || query, place?.address || "")).catch(() => {});
+  }
 
   const p = state.places[picked];
   const reviewsLink = googleMaps(p ? `${p.name} ${p.address}` : `${query} Dubai`);
@@ -58,8 +70,13 @@ export default function Business({ query, analyseReviews }) {
         )}
         <div className="mt-6 flex flex-wrap gap-3">
           <a href={reviewsLink} target="_blank" rel="noreferrer" className={linkButton}>Find it on Google Maps<span className="sr-only"> (opens a new tab)</span></a>
-          <Button variant="quiet" onClick={analyseReviews}>Analyse their reviews</Button>
+          <Button variant="quiet" onClick={() => setAnalysing(true)}>Analyse their reviews</Button>
         </div>
+        {analysing && (
+          <div className="mt-6">
+            <InstantAnalysis name={query} autoReviews={autoReviews} dbAvailable={dbAvailable} business={business} aiEnabled={aiEnabled} />
+          </div>
+        )}
       </section>
     );
   }
@@ -88,11 +105,8 @@ export default function Business({ query, analyseReviews }) {
 
           <div className="mt-6 flex flex-wrap gap-3">
             <a href={reviewsLink} target="_blank" rel="noreferrer" className={linkButton}>Read their reviews on Google Maps<span className="sr-only"> (opens a new tab)</span></a>
-            <Button variant="quiet" onClick={analyseReviews}>Analyse their reviews</Button>
+            <Button variant="quiet" onClick={() => setAnalysing(true)}>Analyse their reviews</Button>
           </div>
-          <p className="mt-3 max-w-[60ch] text-[14px] text-ink-soft">
-            Copy reviews from Google Maps, then use Analyse their reviews to paste them into GulfMix.
-          </p>
         </section>
 
         <section aria-label="Map">
@@ -108,6 +122,12 @@ export default function Business({ query, analyseReviews }) {
         </section>
       </div>
 
+      {analysing && (
+        <section aria-label={`Analysis of ${p.name}'s reviews`} className="mt-10">
+          <InstantAnalysis key={p.id} name={p.name} address={p.address} autoReviews={autoReviews} dbAvailable={dbAvailable} business={business} aiEnabled={aiEnabled} />
+        </section>
+      )}
+
       {state.places.length > 1 && (
         <section aria-labelledby="branches-title" className="mt-12">
           <h2 id="branches-title" className="text-[26px] font-semibold">Other places matching "{query}"</h2>
@@ -115,7 +135,7 @@ export default function Business({ query, analyseReviews }) {
             {state.places.map((x, i) => (
               <li key={x.id}>
                 <button
-                  onClick={() => { setPicked(i); window.scrollTo({ top: 0, behavior: "smooth" }); }}
+                  onClick={() => { setPicked(i); setAnalysing(false); window.scrollTo({ top: 0, behavior: "smooth" }); }}
                   aria-current={i === picked ? "true" : undefined}
                   className={`flex w-full flex-wrap items-baseline justify-between gap-x-6 gap-y-1 py-3 text-left hover:text-sea ${i === picked ? "text-sea" : ""}`}
                 >

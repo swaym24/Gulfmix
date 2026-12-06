@@ -1,10 +1,9 @@
 import { useEffect, useRef, useState } from "react";
-import { api, getWorkspaceKey, setWorkspaceKey, loadPref, savePref } from "../lib/api";
+import { api, ensureWorkspace, loadPref, savePref } from "../lib/api";
 import { SAMPLE_REVIEWS, SENTIMENT_STYLE, STYLE_LABEL } from "../lib/samples";
 import { Button, ErrorNote, SentimentBar } from "../components/ui";
-import ReplyBox from "../components/ReplyBox";
 import ImportGuide from "../components/ImportGuide";
-import ReviewExplorer from "../components/ReviewExplorer";
+import BatchDetails from "../components/BatchDetails";
 import SavedUploads from "../components/SavedUploads";
 
 function headline(batch) {
@@ -31,50 +30,34 @@ function downloadTemplate() {
   a.click(); URL.revokeObjectURL(url);
 }
 
-export default function Reviews({ pasteTick = 0, batch, setBatch, business, aiEnabled, dbAvailable, goToReport }) {
+export default function Reviews({ openPaste = false, reviewsFor = "", clearReviewsFor = () => {}, batch, setBatch, business, aiEnabled, dbAvailable, goToReport }) {
   const [save, setSave] = useState(() => loadPref("gulfmix.save", "1") === "1");
   const [savedTick, setSavedTick] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [dragging, setDragging] = useState(false);
-  const [pasting, setPasting] = useState(pasteTick > 0);
+  const [pasting, setPasting] = useState(openPaste);
+  useEffect(() => { if (openPaste) setPasting(true); }, [openPaste, reviewsFor]);
   const [pasted, setPasted] = useState("");
-  const [english, setEnglish] = useState({});
   const fileRef = useRef(null);
 
-  // English translations for the reviews to answer first
-  useEffect(() => {
-    if (!batch || !aiEnabled) return;
-    const todo = batch.worst.filter((r) => r.style !== "english").map((r) => r.text);
-    if (!todo.length) return;
-    let cancelled = false;
-    api.translate(todo)
-      .then(({ translations }) => {
-        if (!cancelled) setEnglish(Object.fromEntries(todo.map((t, i) => [t, translations[i]])));
-      })
-      .catch(() => {});
-    return () => { cancelled = true; };
-  }, [batch, aiEnabled]);
 
   async function run(makeRequest) {
     setBusy(true); setError("");
     try {
       const saving = save && dbAvailable;
-      if (saving && !getWorkspaceKey()) {          // first save: create a private workspace for this browser
-        const ws = await api.createWorkspace(business || "");
-        setWorkspaceKey(ws.key);
-      }
-      setEnglish({});
+      if (saving) await ensureWorkspace(business || "");   // first save: create a private workspace for this browser
       const result = await makeRequest(saving);
       setBatch(result);
       setPasting(false);
       if (result.upload_id) setSavedTick((n) => n + 1);
     } catch (e) { setError(e.message); } finally { setBusy(false); }
   }
-  const label = (kind) => (business ? `${business} (${kind})` : kind);
-  const onFile = (file) => file && run((saving) => api.analyzeCsv(file, saving, ""));
+  const who = reviewsFor || business;
+  const label = (kind) => (who ? `${who} (${kind})` : kind);
+  const onFile = (file) => file && run((saving) => api.analyzeCsv(file, saving, reviewsFor));
   const analysePasted = () =>
-    run((saving) => api.analyzeBatch(pasted.split("\n").map((l) => l.trim()).filter(Boolean), label("pasted reviews"), saving, ""));
+    run((saving) => api.analyzeBatch(pasted.split("\n").map((l) => l.trim()).filter(Boolean), label("pasted reviews"), saving, reviewsFor));
 
   return (
     <div>
@@ -87,6 +70,13 @@ export default function Reviews({ pasteTick = 0, batch, setBatch, business, aiEn
             Upload reviews from Google, a delivery app or a spreadsheet, or paste them in.
           </p>
         </section>
+      )}
+
+      {reviewsFor && (
+        <p className={`${batch ? "" : "mt-6"} mb-3 text-[15px] text-ink-soft`}>
+          These reviews are for <span className="font-medium text-ink">{reviewsFor}</span> and will be saved under that name.{" "}
+          <button onClick={clearReviewsFor} className="underline underline-offset-4 hover:text-ink">They're my business's reviews</button>
+        </p>
       )}
 
       <div
@@ -149,6 +139,7 @@ export default function Reviews({ pasteTick = 0, batch, setBatch, business, aiEn
                 Saved upload: {batch.label}, {new Date(batch.created_at).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })}
               </p>
             )}
+            {batch.owner && <p className="mb-2 text-[15px] text-ink-soft">Competitor: {batch.owner}</p>}
             <h1 className="max-w-[24ch] text-[40px] font-semibold leading-[1.05] sm:text-[50px]">{headline(batch)}</h1>
             {batch.upload_id && !batch.created_at && <p className="mt-3 text-[15px] text-sea">Saved. Open it again any time from Saved uploads.</p>}
             {batch.save_error && <p className="mt-3 text-[14px] text-crimson">{batch.save_error}</p>}
@@ -168,57 +159,7 @@ export default function Reviews({ pasteTick = 0, batch, setBatch, business, aiEn
             </div>
           </section>
 
-          <div className="grid gap-12 lg:grid-cols-[minmax(0,1fr)_280px]">
-            <section aria-labelledby="topics-title">
-              <h2 id="topics-title" className="text-[26px] font-semibold">What reviews are about</h2>
-              <p className="mt-1 text-[15px] text-ink-soft">Each bar shows how people feel about that topic.</p>
-              <ul className="mt-6 space-y-4">
-                {batch.by_topic.map((t) => {
-                  const n = t.negative + t.neutral + t.positive;
-                  return (
-                    <li key={t.topic} className="grid grid-cols-[110px_minmax(0,1fr)_40px] items-center gap-4">
-                      <span className="text-[15px] font-medium capitalize">{t.topic}</span>
-                      <SentimentBar values={t} height="h-3" />
-                      <span className="text-right text-[14px] tabular-nums text-ink-soft">{n}</span>
-                    </li>
-                  );
-                })}
-              </ul>
-            </section>
-
-            <section aria-labelledby="styles-title">
-              <h2 id="styles-title" className="text-[26px] font-semibold">How they write</h2>
-              <dl className="mt-6 space-y-3">
-                {Object.entries(batch.style_counts).sort((a, b) => b[1] - a[1]).map(([style, n]) => (
-                  <div key={style} className="flex items-baseline justify-between border-b border-line pb-2">
-                    <dt className="text-[15px]">{STYLE_LABEL[style] || style}</dt>
-                    <dd className="text-[20px] font-semibold tabular-nums">{Math.round((n / batch.total) * 100)}%</dd>
-                  </div>
-                ))}
-              </dl>
-            </section>
-          </div>
-
-          {batch.worst.length > 0 && (
-            <section aria-labelledby="worst-title">
-              <h2 id="worst-title" className="text-[26px] font-semibold">Reviews to answer first</h2>
-              <p className="mt-1 text-[15px] text-ink-soft">The clearest complaints. A quick, kind reply can win these customers back.</p>
-              <ul className="mt-6 divide-y divide-line border-y border-line">
-                {batch.worst.map((r, i) => (
-                  <li key={i} className="grid gap-4 py-5 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
-                    <div>
-                      <p dir="auto" className="text-[17px] leading-relaxed">{r.text}</p>
-                      {english[r.text] && <p className="mt-1 text-[15px] italic text-ink-soft">{english[r.text]}</p>}
-                      <p className="mt-1 text-[13px] text-ink-soft capitalize">{r.topic} · {STYLE_LABEL[r.style]}</p>
-                    </div>
-                    <ReplyBox review={r} business={business} compact />
-                  </li>
-                ))}
-              </ul>
-            </section>
-          )}
-
-          <ReviewExplorer key={batch.upload_id || batch.total + batch.rows[0]?.text} rows={batch.rows} business={business} aiEnabled={aiEnabled} />
+          <BatchDetails batch={batch} business={business} aiEnabled={aiEnabled} isCompetitor={!!batch.owner} />
         </div>
       )}
     </div>

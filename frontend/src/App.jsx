@@ -4,11 +4,13 @@ import CheckReview from "./pages/CheckReview";
 import Reviews from "./pages/Reviews";
 import Report from "./pages/Report";
 import Business from "./pages/Business";
+import History from "./pages/History";
 
 const TABS = [
   { id: "check", label: "Check a review" },
   { id: "reviews", label: "All reviews" },
   { id: "report", label: "Weekly report" },
+  { id: "history", label: "History" },
 ];
 
 function Status({ health }) {
@@ -26,7 +28,15 @@ export default function App() {
   const [health, setHealth] = useState(undefined);
   const [business, setBusiness] = useState(() => loadPref("gulfmix.business"));
   const [lookup, setLookup] = useState("");          // business name searched from the header
-  const [pasteTick, setPasteTick] = useState(0);     // opens the paste box on All reviews
+  const [openPaste, setOpenPaste] = useState(false); // open the paste box once, when coming from the Business page
+  const [reviewsFor, setReviewsFor] = useState("");   // "" = my business, or the competitor these reviews belong to
+  const [theme, setTheme] = useState(() => loadPref("gulfmix.theme", "dark"));
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    savePref("gulfmix.theme", theme);
+  }, [theme]);
+  const go = (id) => { setOpenPaste(false); setReviewsFor(""); setTab(id); };
+  const lookUp = (name) => { setLookup(name); setTab("business"); };
 
   useEffect(() => { api.health().then(setHealth).catch(() => setHealth(null)); }, []);
   useEffect(() => { savePref("gulfmix.business", business); }, [business]);
@@ -35,14 +45,14 @@ export default function App() {
     <div className="min-h-screen">
       <header className="border-b border-line">
         <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-x-8 gap-y-3 px-5 py-4 sm:px-8">
-          <button onClick={() => setTab("check")} className="font-display text-[26px] font-bold" aria-label="GulfMix, check a review">
+          <button onClick={() => go("check")} className="font-display text-[26px] font-bold" aria-label="GulfMix, check a review">
             Gulf<span className="mark-arabizi">Mix</span>
           </button>
           <nav aria-label="Main" className="order-3 flex w-full gap-1 overflow-x-auto sm:order-none sm:w-auto">
             {TABS.map((t) => (
               <button
                 key={t.id}
-                onClick={() => setTab(t.id)}
+                onClick={() => go(t.id)}
                 aria-current={tab === t.id ? "page" : undefined}
                 className={`whitespace-nowrap rounded-full px-4 py-2 text-[15px] transition-colors ${tab === t.id ? "bg-ink text-paper" : "text-ink-soft hover:text-ink"}`}
               >
@@ -56,8 +66,7 @@ export default function App() {
               onSubmit={(e) => {
                 e.preventDefault();
                 if (!business.trim()) return;
-                setLookup(business.trim());
-                setTab("business");
+                lookUp(business.trim());
               }}
               className="flex items-center gap-2"
             >
@@ -85,14 +94,33 @@ export default function App() {
               </div>
             </form>
             {health !== undefined && <Status health={health} />}
+            <button
+              onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
+              aria-label={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
+              title={theme === "dark" ? "Light mode" : "Dark mode"}
+              className="grid h-8 w-8 place-items-center rounded-full border border-line text-ink-soft hover:border-ink hover:text-ink"
+            >
+              {theme === "dark" ? (
+                <svg viewBox="0 0 20 20" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden>
+                  <circle cx="10" cy="10" r="3.5" /><path d="M10 2v2M10 16v2M2 10h2M16 10h2M4.3 4.3l1.4 1.4M14.3 14.3l1.4 1.4M4.3 15.7l1.4-1.4M14.3 5.7l1.4-1.4" />
+                </svg>
+              ) : (
+                <svg viewBox="0 0 20 20" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" aria-hidden>
+                  <path d="M16.5 12.5A7 7 0 0 1 7.5 3.5a7 7 0 1 0 9 9Z" />
+                </svg>
+              )}
+            </button>
           </div>
         </div>
       </header>
 
       <main className="mx-auto max-w-6xl px-5 py-12 sm:px-8 sm:py-16">
         {tab === "check" && <CheckReview business={business} aiEnabled={!!health?.ai_enabled} />}
-        {tab === "business" && <Business query={lookup} analyseReviews={() => { setPasteTick((n) => n + 1); setTab("reviews"); }} />}
-        {tab === "reviews" && <Reviews pasteTick={pasteTick} batch={batch} setBatch={setBatch} business={business} aiEnabled={!!health?.ai_enabled} dbAvailable={!!health?.database} goToReport={() => setTab("report")} />}
+        {tab === "business" && <Business query={lookup} dbAvailable={!!health?.database} autoReviews={!!health?.auto_reviews}
+          business={business} aiEnabled={!!health?.ai_enabled} />}
+        {tab === "history" && <History dbAvailable={!!health?.database} autoReviews={!!health?.auto_reviews} openBusiness={lookUp}
+          business={business} aiEnabled={!!health?.ai_enabled} />}
+        {tab === "reviews" && <Reviews openPaste={openPaste} reviewsFor={reviewsFor} clearReviewsFor={() => setReviewsFor("")} batch={batch} setBatch={setBatch} business={business} aiEnabled={!!health?.ai_enabled} dbAvailable={!!health?.database} goToReport={() => setTab("report")} />}
         {tab === "report" && <Report batch={batch} business={business} goToReviews={() => setTab("reviews")} />}
       </main>
 

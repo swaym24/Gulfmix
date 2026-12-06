@@ -17,14 +17,31 @@
   --color-tide: #243f37;      /* Arabic script tint */
 }
 
-html { background: var(--color-paper); color: var(--color-ink); color-scheme: dark; }
+html { background: var(--color-paper); color: var(--color-ink); color-scheme: dark; --mark-band: 45%; }
+
+/* Light mode: the original soft off-white palette */
+html[data-theme="light"] {
+  color-scheme: light;
+  --mark-band: 70%;
+  --color-paper: #eef2ef;
+  --color-card: #f7f9f8;
+  --color-well: #e5ebe8;
+  --color-ink: #26403a;
+  --color-ink-soft: #5f746d;
+  --color-line: #d3ddd9;
+  --color-sea: #4f8f7a;
+  --color-crimson: #b5636a;
+  --color-stone: #9daaa5;
+  --color-date: #ebd49a;
+  --color-tide: #d7e8e1;
+}
 body { font-family: var(--font-sans); -webkit-font-smoothing: antialiased; }
 h1, h2, h3, .font-display { font-family: var(--font-display); letter-spacing: 0.005em; }
 
 /* Script highlighting: the signature of the product */
 .mark-arabizi {
   /* soft highlighter band on the lower part of the word */
-  background: linear-gradient(180deg, transparent 58%, color-mix(in srgb, var(--color-date) 45%, transparent) 58%);
+  background: linear-gradient(180deg, transparent 58%, color-mix(in srgb, var(--color-date) var(--mark-band), transparent) 58%);
   border-radius: 2px;
   -webkit-box-decoration-break: clone;
   box-decoration-break: clone;

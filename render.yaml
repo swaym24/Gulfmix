@@ -23,6 +23,8 @@ services:
         sync: false
       - key: DATABASE_URL     # Neon connection string (saves uploads)
         sync: false
+      - key: SERPAPI_KEY      # automatic Google reviews (serpapi.com free plan)
+        sync: false
 
   # Website (React, static files)
   - type: web

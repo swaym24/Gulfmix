@@ -27,6 +27,14 @@ const json = (body, method = "POST", useKey = true) => ({
   body: JSON.stringify(body),
 });
 
+// Creates this browser's private workspace the first time something is saved
+export async function ensureWorkspace(business = "") {
+  if (getWorkspaceKey()) return getWorkspaceKey();
+  const ws = await api.createWorkspace(business);
+  setWorkspaceKey(ws.key);
+  return ws.key;
+}
+
 export const api = {
   health: () => request("/health"),
   places: (q) => request(`/places?q=${encodeURIComponent(q)}`),
@@ -51,6 +59,9 @@ export const api = {
     if (sentiment) qs.set("sentiment", sentiment);
     return request(`/history/search?${qs}`, { headers: keyHeader() });
   },
+  fetchAndAnalyze: (name, address = "", mine = false) => request("/reviews/fetch-and-analyze", json({ name, address, mine })),
+  addSearch: (name, address = "") => request("/searches", json({ name, address })),
+  deleteSearch: (id) => request(`/searches/${id}`, { method: "DELETE", headers: keyHeader() }),
   deleteHistory: (id) => request(`/history/${id}`, { method: "DELETE", headers: keyHeader() }),
   reply: (payload) => request("/ai/reply", json(payload)),
   summary: (payload) => request("/ai/summary", json(payload)),
