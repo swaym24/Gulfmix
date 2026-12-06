@@ -3,6 +3,7 @@
 Run locally:   uvicorn app.main:app --reload --port 8000
 Docs:          http://localhost:8000/docs
 """
+from typing import Optional
 import csv
 import io
 import json
@@ -137,7 +138,7 @@ async def _analyze_many(texts, workspace_key=None, label="", owner=""):
 
 
 @app.post("/analyze-batch")
-async def analyze_batch(body: BatchIn, x_workspace_key: str | None = Header(default=None)):
+async def analyze_batch(body: BatchIn, x_workspace_key: Optional[str] = Header(default=None)):
     return await _analyze_many(body.texts, x_workspace_key, body.label or "Pasted reviews", body.owner)
 
 
@@ -191,7 +192,7 @@ def _texts_from_csv(raw: str) -> list[str]:
 
 @app.post("/analyze-csv")
 async def analyze_csv(file: UploadFile = File(...), owner: str = Form(default=""),
-                      x_workspace_key: str | None = Header(default=None)):
+                      x_workspace_key: Optional[str] = Header(default=None)):
     """Accepts .csv (a 'review' or 'text' column), .txt (one review per line) or .json (e.g. Google Takeout)."""
     raw = (await file.read()).decode("utf-8-sig", errors="ignore")
     name = (file.filename or "").lower()
@@ -233,33 +234,33 @@ def create_workspace(body: WorkspaceIn):
 
 
 @app.get("/workspace")
-def get_workspace(x_workspace_key: str | None = Header(default=None)):
+def get_workspace(x_workspace_key: Optional[str] = Header(default=None)):
     ws = _need_ws(x_workspace_key)
     return {"business": ws["business"], "created_at": ws["created_at"].isoformat()}
 
 
 @app.patch("/workspace")
-def rename_workspace(body: WorkspaceIn, x_workspace_key: str | None = Header(default=None)):
+def rename_workspace(body: WorkspaceIn, x_workspace_key: Optional[str] = Header(default=None)):
     ws = _need_ws(x_workspace_key)
     db.rename_workspace(ws["id"], body.business.strip())
     return {"business": body.business.strip()}
 
 
 @app.get("/history")
-def history(x_workspace_key: str | None = Header(default=None)):
+def history(x_workspace_key: Optional[str] = Header(default=None)):
     ws = _need_ws(x_workspace_key)
     return {"uploads": db.list_uploads(ws["id"]), "topics": db.topic_trend(ws["id"]), "compare": db.compare(ws["id"])}
 
 
 @app.get("/history/search")
-def history_search(q: str = "", owner: str | None = None, sentiment: str | None = None,
-                   x_workspace_key: str | None = Header(default=None)):
+def history_search(q: str = "", owner: Optional[str] = None, sentiment: Optional[str] = None,
+                   x_workspace_key: Optional[str] = Header(default=None)):
     ws = _need_ws(x_workspace_key)
     return {"results": db.search_reviews(ws["id"], q[:100], owner, sentiment)}
 
 
 @app.get("/history/{upload_id}")
-def history_item(upload_id: int, x_workspace_key: str | None = Header(default=None)):
+def history_item(upload_id: int, x_workspace_key: Optional[str] = Header(default=None)):
     ws = _need_ws(x_workspace_key)
     up, rows = db.get_upload_rows(ws["id"], upload_id)
     if not up:
@@ -270,7 +271,7 @@ def history_item(upload_id: int, x_workspace_key: str | None = Header(default=No
 
 
 @app.delete("/history/{upload_id}")
-def history_delete(upload_id: int, x_workspace_key: str | None = Header(default=None)):
+def history_delete(upload_id: int, x_workspace_key: Optional[str] = Header(default=None)):
     ws = _need_ws(x_workspace_key)
     if not db.delete_upload(ws["id"], upload_id):
         raise HTTPException(404, "That saved upload wasn't found.")

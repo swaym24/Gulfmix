@@ -1,0 +1,53 @@
+text,sentiment,style,aspect
+"el service wayed zain, mashkoreen",positive,arabizi,service
+"mob zain abadan, el order wesal barid",negative,arabizi,delivery
+"el delivery ta2a5ar sa3teen w ma 7ad rad 3alay",negative,arabizi,delivery
+"wallah 6ayeb el burger, akeed barja3 marra thanya",positive,arabizi,food
+"el as3ar ghalya wayed 7ag el kamiya",negative,arabizi,price
+"el muwaththafa kanat wayed m7tarma w sa3datni",positive,arabizi,staff
+"el app y3alleg kil shwaiya",negative,arabizi,app
+"ma 3jbni el ta3amul, ma feeh i7tiram",negative,arabizi,staff
+"el network khayes fi el bait",negative,arabizi,network
+"7ilo el makan w nadheef",positive,arabizi,place
+"3adi, mob ziyada",neutral,arabizi,general
+"el talab wesal fi el wagt, shukran",positive,arabizi,delivery
+"ya3teekum el 3afya, khidma mumtaza",positive,arabizi,service
+"flousi ra7at 3ala el fadi",negative,arabizi,price
+"el ta6beeg 5arban",negative,arabizi,app
+"mashallah 3alaikum, a7san mat3am fi dubai",positive,arabizi,food
+"9ara7a el akl kan bared w ma feeh ta3am",negative,arabizi,food
+"inshallah t9al7oon el mushkila",neutral,arabizi,general
+"wayed za7ma w el intidhar 6aweel",negative,arabizi,service
+"el si3r ma3gool",positive,arabizi,price
+"3ashtaw, el shabab ma gasaro",positive,arabizi,staff
+"el internet bati2 wayed el youm",negative,arabizi,network
+"ok mashi el 7al",neutral,arabizi,general
+"the delivery was fast bas el akl kan bared",negative,mixed,food
+"staff were super nice, ya3teehum el 3afya",positive,mixed,staff
+"worst experience ever, wallah ma barja3",negative,mixed,general
+"price is ok bas el portion wayed sagheer",negative,mixed,price
+"app keeps crashing, 5alas I deleted it",negative,mixed,app
+"love the coffee hni, mashallah",positive,mixed,food
+"customer service ما ردوا علي for 3 days",negative,mixed,service
+"الخدمة ممتازة and very fast",positive,mixed,service
+"order came late, مب زين",negative,mixed,delivery
+"yalla good job shabab 👍",positive,mixed,general
+"network is down again, shu hatha?",negative,mixed,network
+"booked an appointment, it was 3adi",neutral,mixed,general
+"الخدمة وايد زينة وأنصح فيهم",positive,arabic,service
+"الطلب وصل متأخر والأكل بارد",negative,arabic,delivery
+"الأسعار غالية بشكل مبالغ فيه",negative,arabic,price
+"الموظفين محترمين وتعاملهم راقي",positive,arabic,staff
+"التطبيق يعلق كل شوي",negative,arabic,app
+"عادي، لا زين ولا شين",neutral,arabic,general
+"النت ضعيف وايد في المنطقة",negative,arabic,network
+"ما شاء الله تجربة حلوة",positive,arabic,general
+"Great service, will definitely come back",positive,english,service
+"Food was cold and the driver was rude",negative,english,delivery
+"Prices are too high for the quality",negative,english,price
+"It was okay, nothing special",neutral,english,general
+"The app is smooth and easy to use",positive,english,app
+"Waited 40 minutes on hold, terrible support",negative,english,service
+"Staff were friendly and helpful",positive,english,staff
+"Delivery arrived on time and well packed",positive,english,delivery
+"Average experience overall",neutral,english,general

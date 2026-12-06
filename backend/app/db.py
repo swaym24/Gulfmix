@@ -8,6 +8,7 @@ DATABASE_URL:
 Privacy without logins: each business gets a private workspace key (stored in their browser).
 Only someone with that key can read or delete that business's saved reviews.
 """
+from typing import Optional
 import os
 import secrets
 from datetime import datetime, timezone
@@ -184,7 +185,7 @@ def compare(ws_id: int) -> list[dict]:
     return sorted(result, key=lambda d: (d["owner"] != "", d["owner"].lower()))
 
 
-def search_reviews(ws_id: int, q: str = "", owner: str | None = None, sentiment: str | None = None,
+def search_reviews(ws_id: int, q: str = "", owner: Optional[str] = None, sentiment: Optional[str] = None,
                    limit: int = 200) -> list[dict]:
     """Search saved reviews (mine and competitors') by words, business and feeling."""
     stmt = (select(reviews.c.text, reviews.c.sentiment, reviews.c.confidence, reviews.c.style, reviews.c.topic,
