@@ -121,6 +121,22 @@ Each business uses 2 searches (about 125 businesses a month), and results are ca
 Without a key, or when the month's searches run out, GulfMix shows a paste box instead.
 Note: SerpApi collects public Google reviews; check Google's terms before using this commercially.
 
+## Companies, sign-in and tabs
+
+- **Overview**: the company at a glance: negative reviews this month, reviews waiting for a reply, the main complaint,
+  sales and insights. A new company sees a two-minute setup (name, type, currency, branches, review sources, competitors, team).
+- **Reviews**: only the company's own reviews (Google, delivery apps, booking sites), with replied / not replied,
+  reply suggestions and filters. Competitors live in **History**. A *private company* (no public reviews) has no Reviews tab.
+- **Weekly report**: purely sales: the week against last week and last year, by branch, channel and day, next week's estimate,
+  an AI summary and an "Ask about your sales" box that answers only from the company's own numbers.
+- **Search** (top right): a business name shows one best match; "cafés in JLT" lists places in an area; filter by type.
+
+**Sign in with Google** (free): Google Cloud console > APIs & Services > Credentials > Create credentials > OAuth client ID >
+Web application. Add `http://localhost:5173` and your Render site under *Authorised JavaScript origins*. Put the client ID in
+`backend/.env` as `GOOGLE_CLIENT_ID` and in `frontend/.env.local` as `VITE_GOOGLE_CLIENT_ID` (and both on Render).
+The owner invites staff by email; they sign in with Google and join the same company. Removing someone changes the
+company's private code so their old copy stops working. People can still try GulfMix without an account.
+
 ## Sales next to reviews (Sales tab)
 
 Put a business's sales next to its reviews: weekly sales as a line, % negative reviews as bars, plain-word insights,

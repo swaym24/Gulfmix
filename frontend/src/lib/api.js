@@ -19,7 +19,13 @@ const WS = "gulfmix.workspace";
 export function getWorkspaceKey() { return loadPref(WS); }
 export function setWorkspaceKey(key) { savePref(WS, key); }
 export function clearWorkspaceKey() { try { localStorage.removeItem(WS); } catch { /* ignore */ } }
-const keyHeader = (use = true) => (use && getWorkspaceKey() ? { "X-Workspace-Key": getWorkspaceKey() } : {});
+// Signed-in session (Sign in with Google). The session proves who you are; the workspace code says which company.
+const SESSION = "gulfmix.session";
+export function getSession() { return loadPref(SESSION); }
+export function setSession(token) { savePref(SESSION, token); }
+export function clearSession() { try { localStorage.removeItem(SESSION); } catch { /* ignore */ } }
+const sessionHeader = () => (getSession() ? { Authorization: `Bearer ${getSession()}` } : {});
+const keyHeader = (use = true) => ({ ...sessionHeader(), ...(use && getWorkspaceKey() ? { "X-Workspace-Key": getWorkspaceKey() } : {}) });
 
 const json = (body, method = "POST", useKey = true) => ({
   method,
@@ -37,15 +43,17 @@ export async function ensureWorkspace(business = "") {
 
 export const api = {
   health: () => request("/health"),
-  places: (q) => request(`/places?q=${encodeURIComponent(q)}`),
+  places: (q, category = "", mode = "name") =>
+    request(`/places?${new URLSearchParams({ q, category, mode })}`),
   analyze: (text) => request("/analyze", json({ text })),
   // save = true sends the workspace code, so the results are stored in history
   // owner = "" for my business, or a competitor's name
-  analyzeBatch: (texts, label = "", save = false, owner = "") => request("/analyze-batch", json({ texts, label, owner }, "POST", save)),
-  analyzeCsv: (file, save = false, owner = "") => {
+  analyzeBatch: (texts, label = "", save = false, owner = "", branch = "") => request("/analyze-batch", json({ texts, label, owner, branch }, "POST", save)),
+  analyzeCsv: (file, save = false, owner = "", branch = "") => {
     const form = new FormData();
     form.append("file", file);
     form.append("owner", owner);
+    form.append("branch", branch);
     return request("/analyze-csv", { method: "POST", body: form, headers: keyHeader(save) });
   },
   createWorkspace: (business) => request("/workspaces", json({ business })),
@@ -60,6 +68,24 @@ export const api = {
     return request(`/history/search?${qs}`, { headers: keyHeader() });
   },
   fetchAndAnalyze: (name, address = "", mine = false, branch = "") => request("/reviews/fetch-and-analyze", json({ name, address, mine, branch })),
+  // accounts and company
+  googleSignIn: (credential) => request("/auth/google", json({ credential })),
+  me: () => request("/auth/me", { headers: keyHeader() }),
+  logout: () => request("/auth/logout", { method: "POST", headers: keyHeader(false) }),
+  company: () => request("/company", { headers: keyHeader() }),
+  patchCompany: (fields) => request("/company", json(fields, "PATCH")),
+  newCompany: () => request("/company/new", { method: "POST", headers: keyHeader(false) }),
+  people: () => request("/company/people", { headers: keyHeader() }),
+  invite: (email) => request("/company/invites", json({ email })),
+  uninvite: (id) => request(`/company/invites/${id}`, { method: "DELETE", headers: keyHeader() }),
+  removeMember: (id) => request(`/company/members/${id}`, { method: "DELETE", headers: keyHeader() }),
+  // my own reviews
+  myReviews: () => request("/my-reviews", { headers: keyHeader() }),
+  markReplied: (id, replied = true) => request(`/my-reviews/${id}/replied`, json({ replied })),
+  // sales
+  salesWeekly: (currency = "AED", week = "") => request(`/sales/weekly?${new URLSearchParams({ currency, week })}`, { headers: keyHeader() }),
+  weeklyAI: (currency = "AED", week = "") => request("/ai/weekly-sales", json({ currency, week })),
+  salesAsk: (question, currency = "AED") => request("/ai/sales-ask", json({ question, currency })),
   salesDashboard: (currency = "AED") => request(`/sales/dashboard?currency=${currency}`, { headers: keyHeader() }),
   salesUpload: (file, currency = "AED") => {
     const form = new FormData();

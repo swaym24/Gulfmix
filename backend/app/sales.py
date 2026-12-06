@@ -403,3 +403,73 @@ def _branches(sales, reviews, branches, last) -> list:
                      "status": status})
     order = {"act": 0, "watch": 1, "ok": 2}
     return sorted(rows, key=lambda r: (order[r["status"]], r["sales_change"] if r["sales_change"] is not None else 0))
+
+
+# ---------- weekly report (sales only) ----------
+
+def weekly_report(sales: list, week: Optional[date] = None) -> dict:
+    """One week of sales compared with the week before and the same week last year, by branch, channel and day."""
+    if not sales:
+        return {"has_sales": False}
+    by_week_days = defaultdict(set)
+    for s in sales:
+        by_week_days[week_of(s["day"])].add(s["day"])
+    weeks_all = sorted(by_week_days)
+    typical = int(np.median([len(v) for v in by_week_days.values()]))
+    full = [w for w in weeks_all if len(by_week_days[w]) >= typical]
+    if not full:
+        full = weeks_all
+    week = week_of(week) if week else full[-1]
+    if week not in by_week_days:
+        week = full[-1]
+
+    def total(start, filt=lambda s: True):
+        end = start + timedelta(days=7)
+        return sum(s["amount"] for s in sales if start <= s["day"] < end and filt(s))
+
+    def orders(start, filt=lambda s: True):
+        end = start + timedelta(days=7)
+        xs = [s["orders"] for s in sales if start <= s["day"] < end and filt(s) and s["orders"] is not None]
+        return sum(xs) if xs else None
+
+    prev, ly = week - timedelta(days=7), week - timedelta(days=364)
+    has_ly = any(s["day"] < ly + timedelta(days=7) for s in sales) and total(ly) > 0
+    t, tp, tl = total(week), total(prev), (total(ly) if has_ly else None)
+    o, op = orders(week), orders(prev)
+
+    def compare(filt):
+        a, b = total(week, filt), total(prev, filt)
+        c = total(ly, filt) if has_ly else None
+        return {"amount": round(a, 2), "vs_last_week": _round(_pct(a, b)), "vs_last_year": _round(_pct(a, c)) if c else None}
+
+    branches = sorted({s["branch"] for s in sales if s["branch"]})
+    channels = sorted({s["channel"] for s in sales if s["channel"]})
+    daily = defaultdict(float)
+    for s in sales:
+        if week <= s["day"] < week + timedelta(days=7):
+            daily[s["day"]] += s["amount"]
+    days = [{"day": d.isoformat(), "weekday": d.strftime("%A"), "amount": round(v, 2)} for d, v in sorted(daily.items())]
+    best = max(days, key=lambda d: d["amount"]) if days else None
+    worst = min(days, key=lambda d: d["amount"]) if days else None
+
+    ytd_start = date(week.year, 1, 1)
+    ytd_end = week + timedelta(days=7)
+    ytd = sum(s["amount"] for s in sales if ytd_start <= s["day"] < ytd_end)
+    ytd_ly_start, ytd_ly_end = date(week.year - 1, 1, 1), ytd_end - timedelta(days=364)
+    has_ytd_ly = any(s["day"] <= ytd_ly_start + timedelta(days=7) for s in sales)
+    ytd_ly = sum(s["amount"] for s in sales if ytd_ly_start <= s["day"] < ytd_ly_end) if has_ytd_ly else None
+
+    last4 = [w for w in full if w <= week][-8:]
+    return {
+        "has_sales": True, "week": week.isoformat(), "week_end": (week + timedelta(days=6)).isoformat(),
+        "weeks": [w.isoformat() for w in full[-16:]][::-1],
+        "total": round(t, 2), "vs_last_week": _round(_pct(t, tp)), "vs_last_year": _round(_pct(t, tl)) if tl else None,
+        "last_week_total": round(tp, 2), "last_year_total": round(tl, 2) if tl else None,
+        "orders": o, "orders_vs_last_week": _round(_pct(o, op)) if (o is not None and op) else None,
+        "avg_ticket": round(t / o, 2) if o else None, "avg_ticket_last_week": round(tp / op, 2) if op else None,
+        "by_branch": [{"name": b, **compare(lambda s, b=b: s["branch"] == b)} for b in branches],
+        "by_channel": [{"name": c, **compare(lambda s, c=c: s["channel"] == c)} for c in channels],
+        "days": days, "best_day": best, "worst_day": worst,
+        "year_to_date": round(ytd, 2), "year_to_date_vs_last_year": _round(_pct(ytd, ytd_ly)) if ytd_ly else None,
+        "recent_weeks": [{"week": w.isoformat(), "amount": round(total(w), 2)} for w in last4],
+    }

@@ -62,7 +62,8 @@ async def fetch(name: str, address: str = "", limit: int = 60) -> dict:
         data = await _get(client, {"engine": "google_maps_reviews", **ident, "sort_by": "newestFirst",
                                    "num": min(limit, 60), "hl": "en"})
 
-    reviews = [{"text": _review_text(r), "rating": r.get("rating"), "date": r.get("iso_date") or r.get("date", "")}
+    reviews = [{"text": _review_text(r), "rating": r.get("rating"), "date": r.get("iso_date") or r.get("date", ""),
+                "replied": bool(r.get("response"))}
                for r in data.get("reviews", [])]
     reviews = [r for r in reviews if r["text"]]
     info = data.get("place_info") or {}

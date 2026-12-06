@@ -127,3 +127,22 @@ async def explain_sales(facts: dict, business: str, currency: str = "AED") -> st
               "never say complaints caused a sales change. Mention that forecasts are estimates.")
     return await _chat(system, f"Business: {business or 'our business'}\nFacts (JSON):\n{json.dumps(facts, default=str)[:6000]}",
                        max_tokens=600)
+
+
+async def weekly_sales_summary(report: dict, business: str, currency: str = "AED") -> str:
+    system = ("You write a short weekly sales update for the owner of a small UAE business. You get numbers that were "
+              "already calculated. Write: 1) one sentence on the week, 2) what went up and what went down (branches, "
+              "channels, days), 3) two or three things to try next week. Short bullet points, plain English, amounts in "
+              f"{currency} with thousands separators. Only use the numbers given; don't invent any.")
+    return await _chat(system, f"Business: {business or 'our business'}\nWeek (JSON):\n{json.dumps(report, default=str)[:6000]}",
+                       max_tokens=500)
+
+
+async def answer_sales_question(question: str, facts: dict, business: str, currency: str = "AED") -> str:
+    system = ("You answer a UAE business owner's question about their own sales. You get facts that were already "
+              "calculated from their data (totals, weekly and monthly sales, branches, channels, a forecast with a likely range). "
+              "Answer in 2 to 5 short sentences in plain English, amounts in "
+              f"{currency}. Use only these facts. For 'what if' questions, show the simple calculation you used. "
+              "If the facts can't answer the question, say what data would be needed. Forecasts are estimates, not promises.")
+    return await _chat(system, f"Business: {business or 'our business'}\nQuestion: {question}\nFacts (JSON):\n"
+                               f"{json.dumps(facts, default=str)[:7000]}", max_tokens=450)

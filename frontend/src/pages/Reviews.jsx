@@ -1,165 +1,157 @@
 import { useEffect, useRef, useState } from "react";
-import { api, ensureWorkspace, loadPref, savePref } from "../lib/api";
-import { SAMPLE_REVIEWS, SENTIMENT_STYLE, STYLE_LABEL } from "../lib/samples";
+import { api, ensureWorkspace, getWorkspaceKey } from "../lib/api";
+import { STYLE_LABEL } from "../lib/samples";
 import { Button, ErrorNote, SentimentBar } from "../components/ui";
 import ImportGuide from "../components/ImportGuide";
-import BatchDetails from "../components/BatchDetails";
-import SavedUploads from "../components/SavedUploads";
-
-function headline(batch) {
-  const neg = batch.sentiment_counts.negative;
-  const pct = Math.round((neg / batch.total) * 100);
-  const worstTopic = [...batch.by_topic].sort((a, b) => b.negative - a.negative)[0];
-  const about = worstTopic && worstTopic.negative > 0 ? ` Most complaints are about ${worstTopic.topic}.` : "";
-  return `${pct}% of ${batch.total} reviews are negative.${about}`;
-}
-
-function downloadCsv(rows) {
-  const esc = (v) => `"${String(v).replace(/"/g, '""')}"`;
-  const lines = [["text", "sentiment", "confidence", "style", "topic"].join(",")]
-    .concat(rows.map((r) => [r.text, r.sentiment, r.confidence, r.style, r.topic].map(esc).join(",")));
-  const url = URL.createObjectURL(new Blob(["﻿" + lines.join("\n")], { type: "text/csv" }));
-  const a = Object.assign(document.createElement("a"), { href: url, download: "gulfmix-results.csv" });
-  a.click(); URL.revokeObjectURL(url);
-}
+import InstantAnalysis from "../components/InstantAnalysis";
+import ReviewExplorer from "../components/ReviewExplorer";
 
 function downloadTemplate() {
-  const csv = "\ufeffreview,date,rating\n\"el service wayed zain\",2026-12-01,5\n\"the delivery was late\",2026-12-02,2\n";
+  const csv = "﻿review,date\n\"el service wayed zain\",2026-12-01\n\"the delivery was late\",2026-12-02\n";
   const url = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
-  const a = Object.assign(document.createElement("a"), { href: url, download: "gulfmix-template.csv" });
-  a.click(); URL.revokeObjectURL(url);
+  Object.assign(document.createElement("a"), { href: url, download: "gulfmix-reviews-template.csv" }).click();
+  URL.revokeObjectURL(url);
 }
 
-export default function Reviews({ openPaste = false, reviewsFor = "", clearReviewsFor = () => {}, batch, setBatch, business, aiEnabled, dbAvailable, goToReport }) {
-  const [save, setSave] = useState(() => loadPref("gulfmix.save", "1") === "1");
-  const [savedTick, setSavedTick] = useState(0);
-  const [busy, setBusy] = useState(false);
+/** Your own company's reviews only: Google plus any other platform you upload, with replied / not replied. */
+export default function Reviews({ company, dbAvailable, autoReviews, aiEnabled }) {
+  const [data, setData] = useState(null);
   const [error, setError] = useState("");
-  const [dragging, setDragging] = useState(false);
-  const [pasting, setPasting] = useState(openPaste);
-  useEffect(() => { if (openPaste) setPasting(true); }, [openPaste, reviewsFor]);
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [adding, setAdding] = useState(false);
+  const [fetching, setFetching] = useState(false);
+  const [branch, setBranch] = useState(company?.branches?.[0]?.name || "");
   const [pasted, setPasted] = useState("");
+  const [dragging, setDragging] = useState(false);
   const fileRef = useRef(null);
+  const branches = company?.branches || [];
 
+  const load = () => {
+    if (!getWorkspaceKey()) { setData({ total: 0, rows: [] }); return; }
+    api.myReviews().then(setData).catch((e) => setError(e.message));
+  };
+  useEffect(() => { if (dbAvailable) load(); }, [dbAvailable]);   // eslint-disable-line react-hooks/exhaustive-deps
 
-  async function run(makeRequest) {
-    setBusy(true); setError("");
+  async function save(makeRequest) {
+    setBusy(true); setError(""); setNote("");
     try {
-      const saving = save && dbAvailable;
-      if (saving) await ensureWorkspace(business || "");   // first save: create a private workspace for this browser
-      const result = await makeRequest(saving);
-      setBatch(result);
-      setPasting(false);
-      if (result.upload_id) setSavedTick((n) => n + 1);
+      await ensureWorkspace(company?.name || "");
+      const r = await makeRequest();
+      setNote(`Added ${r.total} reviews.`);
+      setPasted(""); setAdding(false); load();
     } catch (e) { setError(e.message); } finally { setBusy(false); }
   }
-  const who = reviewsFor || business;
-  const label = (kind) => (who ? `${who} (${kind})` : kind);
-  const onFile = (file) => file && run((saving) => api.analyzeCsv(file, saving, reviewsFor));
-  const analysePasted = () =>
-    run((saving) => api.analyzeBatch(pasted.split("\n").map((l) => l.trim()).filter(Boolean), label("pasted reviews"), saving, reviewsFor));
+  const onFile = (file) => file && save(() => api.analyzeCsv(file, true, "", branch));
+  const onPaste = () => save(() => api.analyzeBatch(pasted.split("\n").map((l) => l.trim()).filter(Boolean),
+    `${company?.name || "My"} reviews (pasted)`, true, "", branch));
+
+  async function markReplied(id, replied) {
+    setData((d) => ({ ...d, rows: d.rows.map((r) => (r.id === id ? { ...r, replied } : r)) }));
+    try { await api.markReplied(id, replied); } catch (e) { setError(e.message); load(); }
+  }
+
+  if (!dbAvailable) return <p className="text-[17px] text-ink-soft">Your reviews need the database. Check that the backend is running.</p>;
+  if (!data) return <p className="text-[17px] text-ink-soft">Loading your reviews…</p>;
+
+  const branchPicker = branches.length > 1 && (
+    <label className="flex items-center gap-2 text-[14px] text-ink-soft">
+      Branch
+      <select value={branch} onChange={(e) => setBranch(e.target.value)} className="rounded-full border border-line bg-paper px-3 py-1.5 text-ink">
+        {branches.map((b) => <option key={b.name}>{b.name}</option>)}
+      </select>
+    </label>
+  );
 
   return (
     <div>
-      {!batch && (
-        <section className="max-w-3xl">
-          <h1 className="text-[40px] font-semibold leading-[1.02] sm:text-[52px]">
-            See what all your customers are saying.
-          </h1>
-          <p className="mt-3 max-w-[60ch] text-[17px] text-ink-soft">
-            Upload reviews from Google, a delivery app or a spreadsheet, or paste them in.
+      <section className="flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <h1 className="text-[40px] font-semibold leading-[1.02] sm:text-[52px]">Your reviews</h1>
+          <p className="mt-2 text-[15px] text-ink-soft">
+            {data.total ? `${data.total} reviews of ${company?.name || "your company"}` : "Only your own company's reviews. Competitors are in History."}
+            {data.replied_counts ? `, ${data.replied_counts.replied} replied` : ""}
           </p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          {autoReviews && <Button onClick={() => setFetching(!fetching)} aria-expanded={fetching}>{fetching ? "Close" : "Get latest Google reviews"}</Button>}
+          <Button variant="quiet" onClick={() => setAdding(!adding)} aria-expanded={adding}>{adding ? "Close" : "Add reviews from another app"}</Button>
+        </div>
+      </section>
+      <ErrorNote>{error}</ErrorNote>
+      {note && <p className="mt-4 text-[15px] text-sea">{note}</p>}
+
+      {fetching && (
+        <section className="mt-6 space-y-4" aria-label="Latest Google reviews">
+          {(branches.length ? branches : [{ name: "", area: "" }]).map((b) => (
+            <InstantAnalysis key={b.name || "main"} name={`${company?.name || ""} ${b.name}`.trim()} address={b.area} branch={b.name}
+              mine autoReviews={autoReviews} dbAvailable={dbAvailable} business={company?.name} aiEnabled={aiEnabled} onSaved={load} />
+          ))}
         </section>
       )}
 
-      {reviewsFor && (
-        <p className={`${batch ? "" : "mt-6"} mb-3 text-[15px] text-ink-soft`}>
-          These reviews are for <span className="font-medium text-ink">{reviewsFor}</span> and will be saved under that name.{" "}
-          <button onClick={clearReviewsFor} className="underline underline-offset-4 hover:text-ink">They're my business's reviews</button>
-        </p>
+      {adding && (
+        <section
+          onDragOver={(e) => { e.preventDefault(); setDragging(true); }}
+          onDragLeave={() => setDragging(false)}
+          onDrop={(e) => { e.preventDefault(); setDragging(false); onFile(e.dataTransfer.files[0]); }}
+          className={`mt-6 rounded-2xl border-2 border-dashed p-6 ${dragging ? "border-sea bg-sea/5" : "border-line bg-card"}`}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <p className="text-[15px] text-ink-soft">{busy ? "Reading your reviews…" : "Drop a CSV, reviews.json or .txt export here, or"}</p>
+            <div className="flex flex-wrap items-center gap-2">
+              {branchPicker}
+              <input ref={fileRef} type="file" accept=".csv,.json,.txt,text/csv,application/json,text/plain" className="sr-only"
+                onChange={(e) => { onFile(e.target.files[0]); e.target.value = ""; }} />
+              <Button onClick={() => fileRef.current?.click()} disabled={busy}>Choose file</Button>
+              <Button variant="quiet" onClick={downloadTemplate}>Download template</Button>
+            </div>
+          </div>
+          <div className="mt-5 border-t border-line pt-5">
+            <label htmlFor="pasted" className="text-[14px] text-ink-soft">Or paste them, one review per line.</label>
+            <textarea id="pasted" dir="auto" rows={4} value={pasted} onChange={(e) => setPasted(e.target.value)}
+              placeholder={"el service wayed zain\nthe delivery was late"}
+              className="mt-2 w-full resize-y rounded-xl border border-line bg-paper p-3 text-[15px] leading-relaxed placeholder:text-stone focus:border-ink focus:outline-none" />
+            <Button className="mt-3" disabled={busy || !pasted.trim()} onClick={onPaste}>Add pasted reviews</Button>
+          </div>
+          <div className="mt-4"><ImportGuide onTemplate={downloadTemplate} /></div>
+        </section>
       )}
 
-      <div
-        onDragOver={(e) => { e.preventDefault(); setDragging(true); }}
-        onDragLeave={() => setDragging(false)}
-        onDrop={(e) => { e.preventDefault(); setDragging(false); onFile(e.dataTransfer.files[0]); }}
-        className={`${batch ? "" : "mt-8"} rounded-2xl border-2 border-dashed p-6 transition-colors ${dragging ? "border-sea bg-sea/5" : "border-line bg-card"}`}
-      >
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <p className="text-[15px] text-ink-soft">
-            {busy ? "Reading your reviews…" : batch ? "Drop another file to replace these results." : "Drop a CSV, reviews.json or .txt file here, or"}
-          </p>
-          <div className="flex flex-wrap gap-2">
-            <input ref={fileRef} type="file" accept=".csv,.json,.txt,text/csv,application/json,text/plain" className="sr-only" onChange={(e) => { onFile(e.target.files[0]); e.target.value = ""; }} />
-            <Button onClick={() => fileRef.current?.click()} disabled={busy}>Choose file</Button>
-            <Button variant="quiet" onClick={() => setPasting(!pasting)} aria-expanded={pasting} disabled={busy}>Paste reviews</Button>
-            <Button variant="quiet" onClick={() => run(() => api.analyzeBatch(SAMPLE_REVIEWS, "Sample reviews", false))} disabled={busy}>Use sample reviews</Button>
-          </div>
-        </div>
-        {pasting && (
-          <div className="mt-5 border-t border-line pt-5">
-            <label htmlFor="pasted" className="text-[14px] text-ink-soft">One review per line.</label>
-            <textarea
-              id="pasted"
-              dir="auto"
-              rows={4}
-              autoFocus
-              value={pasted}
-              onChange={(e) => setPasted(e.target.value)}
-              placeholder={"el service wayed zain\nthe delivery was late\nالأكل بارد"}
-              className="mt-2 w-full resize-y rounded-xl border border-line bg-paper p-3 text-[15px] leading-relaxed placeholder:text-stone focus:border-ink focus:outline-none"
-            />
-            <Button className="mt-3" disabled={busy || !pasted.trim()} onClick={analysePasted}>Analyse pasted reviews</Button>
-          </div>
-        )}
-      </div>
-
-      <div className="mt-3 flex flex-wrap items-center gap-x-6 gap-y-2">
-        <ImportGuide onTemplate={downloadTemplate} />
-        {dbAvailable && (
-          <label className="flex cursor-pointer items-center gap-2 text-[14px] text-ink-soft">
-            <input
-              type="checkbox"
-              checked={save}
-              onChange={(e) => { setSave(e.target.checked); savePref("gulfmix.save", e.target.checked ? "1" : "0"); }}
-              className="h-4 w-4 accent-[#6fae98]"
-            />
-            Save my results
-          </label>
-        )}
-        {dbAvailable && <SavedUploads refreshKey={savedTick} openBatch={setBatch} />}
-      </div>
-      <ErrorNote>{error}</ErrorNote>
-
-      {batch && (
-        <div className="mt-12 space-y-14">
-          <section>
-            {batch.created_at && (
-              <p className="mb-2 text-[15px] text-ink-soft">
-                Saved upload: {batch.label}, {new Date(batch.created_at).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })}
-              </p>
-            )}
-            {batch.owner && <p className="mb-2 text-[15px] text-ink-soft">Competitor: {batch.owner}</p>}
-            <h1 className="max-w-[24ch] text-[40px] font-semibold leading-[1.05] sm:text-[50px]">{headline(batch)}</h1>
-            {batch.upload_id && !batch.created_at && <p className="mt-3 text-[15px] text-sea">Saved. Open it again any time from Saved uploads.</p>}
-            {batch.save_error && <p className="mt-3 text-[14px] text-crimson">{batch.save_error}</p>}
-            <div className="mt-6 max-w-3xl">
-              <SentimentBar values={batch.sentiment_counts} height="h-4" />
-              <div className="mt-2 flex flex-wrap gap-x-6 text-[14px]">
-                {["negative", "neutral", "positive"].map((k) => (
-                  <span key={k} className={SENTIMENT_STYLE[k].text}>
-                    {SENTIMENT_STYLE[k].label} {batch.sentiment_counts[k]}
-                  </span>
+      {!data.total ? (
+        <p className="mt-10 max-w-[60ch] text-[16px] text-ink-soft">
+          No reviews yet. {autoReviews ? "Get your latest Google reviews, or add" : "Add"} reviews from Talabat, Deliveroo, booking sites or a spreadsheet.
+        </p>
+      ) : (
+        <div className="mt-10 space-y-14">
+          <div className="grid gap-12 lg:grid-cols-[minmax(0,1fr)_280px]">
+            <section aria-labelledby="topics-title">
+              <h2 id="topics-title" className="text-[26px] font-semibold">What reviews are about</h2>
+              <p className="mt-1 text-[15px] text-ink-soft">Each bar shows how people feel about that topic.</p>
+              <ul className="mt-6 space-y-4">
+                {data.by_topic.map((t) => (
+                  <li key={t.topic} className="grid grid-cols-[110px_minmax(0,1fr)_40px] items-center gap-4">
+                    <span className="text-[15px] font-medium capitalize">{t.topic}</span>
+                    <SentimentBar values={t} height="h-3" />
+                    <span className="text-right text-[14px] tabular-nums text-ink-soft">{t.negative + t.neutral + t.positive}</span>
+                  </li>
                 ))}
-              </div>
-            </div>
-            <div className="mt-6 flex flex-wrap gap-3">
-              <Button onClick={goToReport}>Write the weekly report</Button>
-              <Button variant="quiet" onClick={() => downloadCsv(batch.rows)}>Download results</Button>
-            </div>
-          </section>
-
-          <BatchDetails batch={batch} business={business} aiEnabled={aiEnabled} isCompetitor={!!batch.owner} />
+              </ul>
+            </section>
+            <section aria-labelledby="styles-title">
+              <h2 id="styles-title" className="text-[26px] font-semibold">How they write</h2>
+              <dl className="mt-6 space-y-3">
+                {Object.entries(data.style_counts).sort((a, b) => b[1] - a[1]).map(([style, n]) => (
+                  <div key={style} className="flex items-baseline justify-between border-b border-line pb-2">
+                    <dt className="text-[15px]">{STYLE_LABEL[style] || style}</dt>
+                    <dd className="text-[20px] font-semibold tabular-nums">{Math.round((n / data.total) * 100)}%</dd>
+                  </div>
+                ))}
+              </dl>
+            </section>
+          </div>
+          <ReviewExplorer rows={data.rows} business={company?.name} aiEnabled={aiEnabled} inbox onMarkReplied={markReplied}
+            title="Every review" initialReply={data.replied_counts?.not_replied ? "needs" : "all"} />
         </div>
       )}
     </div>

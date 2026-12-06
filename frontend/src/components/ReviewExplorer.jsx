@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { api, loadPref, savePref } from "../lib/api";
 import { SENTIMENT_STYLE, STYLE_LABEL } from "../lib/samples";
 import { Button, ErrorNote } from "./ui";
+import ReplyBox from "./ReplyBox";
 
 export const LANGUAGES = ["English", "Arabic", "Hindi", "Urdu", "Marathi", "Malayalam", "Tamil", "Bengali", "Tagalog", "Russian", "French"];
 const PAGE = 50;
@@ -18,8 +19,16 @@ function Pill({ active, onClick, children }) {
   );
 }
 
-/** Every review in the batch, with filters, translation and an AI summary of what's shown. */
-export default function ReviewExplorer({ rows, business, aiEnabled }) {
+const fmtDay = (d) => new Date(d + "T00:00:00").toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+
+/**
+ * Every review, with filters, translation and an AI summary of what's shown.
+ * inbox = your own company's reviews: dates, branches, replied / not replied, reply suggestions.
+ */
+export default function ReviewExplorer({ rows, business, aiEnabled, inbox = false, onMarkReplied, title = "Every review",
+                                         initialReply = "all" }) {
+  const [reply, setReply] = useState(initialReply);    // all, needs, not, done
+  const [branch, setBranch] = useState("all");
   const [sentiment, setSentiment] = useState("all");
   const [topic, setTopic] = useState("all");
   const [style, setStyle] = useState("all");
@@ -34,13 +43,21 @@ export default function ReviewExplorer({ rows, business, aiEnabled }) {
   const counts = useMemo(() => rows.reduce((a, r) => ({ ...a, [r.sentiment]: (a[r.sentiment] || 0) + 1 }), {}), [rows]);
   const topics = useMemo(() => [...new Set(rows.map((r) => r.topic))].sort(), [rows]);
   const styles = useMemo(() => [...new Set(rows.map((r) => r.style))].sort(), [rows]);
+  const branches = useMemo(() => [...new Set(rows.map((r) => r.branch).filter(Boolean))].sort(), [rows]);
+  const needs = (r) => r.sentiment === "negative" && r.replied === false;
+  const replyCounts = useMemo(() => ({
+    needs: rows.filter(needs).length, not: rows.filter((r) => r.replied === false).length,
+    done: rows.filter((r) => r.replied === true).length,
+  }), [rows]);
 
   const filtered = useMemo(() => rows.filter((r) =>
+    (reply === "all" || (reply === "needs" && needs(r)) || (reply === "not" && r.replied === false) || (reply === "done" && r.replied === true)) &&
+    (branch === "all" || r.branch === branch) &&
     (sentiment === "all" || r.sentiment === sentiment) &&
     (topic === "all" || r.topic === topic) &&
     (style === "all" || r.style === style) &&
     (!query.trim() || r.text.toLowerCase().includes(query.trim().toLowerCase()))
-  ), [rows, sentiment, topic, style, query]);
+  ), [rows, reply, branch, sentiment, topic, style, query]);
 
   const topTopic = useMemo(() => {
     const c = {};
@@ -74,10 +91,19 @@ export default function ReviewExplorer({ rows, business, aiEnabled }) {
 
   return (
     <section aria-labelledby="explore-title">
-      <h2 id="explore-title" className="text-[26px] font-semibold">Every review</h2>
+      <h2 id="explore-title" className="text-[26px] font-semibold">{title}</h2>
       <p className="mt-1 text-[15px] text-ink-soft">Filter by feeling, topic or language, translate them, or get a summary of just these.</p>
 
-      <div className="mt-6 flex flex-wrap items-center gap-2" role="group" aria-label="Filter by feeling">
+      {inbox && (
+        <div className="mt-6 flex flex-wrap items-center gap-2" role="group" aria-label="Filter by reply">
+          <Pill active={reply === "all"} onClick={() => reset(setReply)("all")}>All</Pill>
+          <Pill active={reply === "needs"} onClick={() => reset(setReply)("needs")}>Needs a reply {replyCounts.needs}</Pill>
+          <Pill active={reply === "not"} onClick={() => reset(setReply)("not")}>Not replied {replyCounts.not}</Pill>
+          <Pill active={reply === "done"} onClick={() => reset(setReply)("done")}>Replied {replyCounts.done}</Pill>
+        </div>
+      )}
+
+      <div className={`${inbox ? "mt-3" : "mt-6"} flex flex-wrap items-center gap-2`} role="group" aria-label="Filter by feeling">
         <Pill active={sentiment === "all"} onClick={() => reset(setSentiment)("all")}>All {rows.length}</Pill>
         {["negative", "neutral", "positive"].map((s) => (
           <Pill key={s} active={sentiment === s} onClick={() => reset(setSentiment)(s)}>
@@ -88,6 +114,15 @@ export default function ReviewExplorer({ rows, business, aiEnabled }) {
       </div>
 
       <div className="mt-3 flex flex-wrap items-center gap-3 text-[14px]">
+        {branches.length > 1 && (
+          <label className="flex items-center gap-2 text-ink-soft">
+            Branch
+            <select value={branch} onChange={(e) => reset(setBranch)(e.target.value)} className="rounded-full border border-line bg-card px-3 py-1.5 text-ink">
+              <option value="all">All branches</option>
+              {branches.map((b) => <option key={b}>{b}</option>)}
+            </select>
+          </label>
+        )}
         <label className="flex items-center gap-2 text-ink-soft">
           Topic
           <select value={topic} onChange={(e) => reset(setTopic)(e.target.value)} className="rounded-full border border-line bg-card px-3 py-1.5 capitalize text-ink">
@@ -145,16 +180,32 @@ export default function ReviewExplorer({ rows, business, aiEnabled }) {
         {visible.map((r, i) => {
           const t = translations[key(r.text)];
           return (
-            <li key={i} className="grid gap-1 py-4 sm:grid-cols-[minmax(0,1fr)_auto] sm:gap-6">
+            <li key={r.id || i} className={`grid gap-1 py-4 sm:gap-6 ${inbox ? "md:grid-cols-[minmax(0,1fr)_minmax(0,0.8fr)]" : "sm:grid-cols-[minmax(0,1fr)_auto]"}`}>
               <div className="min-w-0">
                 <p dir="auto" className="text-[16.5px] leading-relaxed">{r.text}</p>
                 {t && t !== r.text && <p dir="auto" className="mt-1 text-[15px] text-ink-soft">{lang}: {t}</p>}
+                <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] text-ink-soft">
+                  <span className="flex items-center gap-1.5"><i aria-hidden className={`h-2 w-2 rounded-full ${SENTIMENT_STYLE[r.sentiment].bg}`} />{SENTIMENT_STYLE[r.sentiment].label}</span>
+                  <span className="capitalize">{r.topic}</span>
+                  <span>{STYLE_LABEL[r.style] || r.style}</span>
+                  {inbox && r.date && <span>{fmtDay(r.date)}</span>}
+                  {inbox && r.branch && <span>{r.branch}</span>}
+                  {inbox && r.source && <span>{r.source}</span>}
+                  {inbox && r.replied === true && <span className="text-sea">Replied</span>}
+                  {inbox && r.replied === false && <span className={r.sentiment === "positive" ? "" : "text-crimson"}>Not replied</span>}
+                </div>
               </div>
-              <div className="flex items-center gap-3 font-mono text-[12.5px] text-ink-soft">
-                <span className="flex items-center gap-1.5"><i aria-hidden className={`h-2 w-2 rounded-full ${SENTIMENT_STYLE[r.sentiment].bg}`} />{r.sentiment}</span>
-                <span className="capitalize">{r.topic}</span>
-                <span>{STYLE_LABEL[r.style] || r.style}</span>
-              </div>
+              {inbox && (
+                <div className="flex flex-col items-start gap-2 md:items-end">
+                  {r.replied !== true && r.sentiment !== "positive" && <div className="w-full md:max-w-sm"><ReplyBox review={r} business={business} compact /></div>}
+                  {onMarkReplied && r.id && r.replied !== true && (
+                    <button onClick={() => onMarkReplied(r.id, true)} className="text-[13px] text-ink-soft underline underline-offset-4 hover:text-ink">Mark as replied</button>
+                  )}
+                  {onMarkReplied && r.id && r.replied === true && (
+                    <button onClick={() => onMarkReplied(r.id, false)} className="text-[13px] text-ink-soft underline underline-offset-4 hover:text-ink">Mark as not replied</button>
+                  )}
+                </div>
+              )}
             </li>
           );
         })}

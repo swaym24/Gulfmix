@@ -25,7 +25,7 @@ function insight(mine, others) {
   return `You and your competitors get about the same share of complaints (${pct(mine)}% negative).`;
 }
 
-export default function History({ dbAvailable, autoReviews, openBusiness, business, aiEnabled }) {
+export default function History({ dbAvailable, autoReviews, openBusiness, business, aiEnabled, onCompanyChange }) {
   const [data, setData] = useState(null);
   const [error, setError] = useState("");
   const [picked, setPicked] = useState(null);         // names ticked for the comparison
@@ -56,7 +56,8 @@ export default function History({ dbAvailable, autoReviews, openBusiness, busine
   useEffect(() => { if (dbAvailable) load(); }, [dbAvailable, key]);
   useEffect(() => { if (autoOpen) load(); }, [autoOpen]);   // eslint-disable-line react-hooks/exhaustive-deps
 
-  const myName = data?.business || "";
+  const myName = business || data?.business || "";
+  const fixedName = !!business;           // set in company setup: not changed from here
   // stats per business name; my business is owner "" or the name I marked as mine
   const stats = useMemo(() => {
     const m = {};
@@ -92,7 +93,10 @@ export default function History({ dbAvailable, autoReviews, openBusiness, busine
   const isPicked = (name) => picked === null || picked.includes(name.toLowerCase());
 
   async function markMine(name) {
-    try { await api.renameWorkspace(same(name, myName) ? "" : name); load(); } catch (e) { setError(e.message); }
+    try {
+      const saved = await api.patchCompany({ name: same(name, myName) ? "" : name });
+      onCompanyChange?.(saved); load();
+    } catch (e) { setError(e.message); }
   }
   async function removeSearch(id) {
     try { await api.deleteSearch(id); load(); } catch (e) { setError(e.message); }
@@ -113,7 +117,7 @@ export default function History({ dbAvailable, autoReviews, openBusiness, busine
     if (!name) return;
     try {
       await ensureWorkspace();
-      await api.renameWorkspace(name);
+      onCompanyChange?.(await api.patchCompany({ name }));
       await api.addSearch(name, "");
       setMyInput(""); setAutoOpen(name);
     } catch (e) { setError(e.message); }
@@ -145,7 +149,7 @@ export default function History({ dbAvailable, autoReviews, openBusiness, busine
 
       {empty && (
         <p className="mt-8 max-w-[60ch] rounded-2xl border border-line bg-card px-6 py-5 text-[16px] text-ink-soft">
-          Nothing here yet. Search a business with the Business box at the top, or analyse reviews on All reviews with "Save my results" ticked.
+          Nothing here yet. Search a business with the search box at the top. Competitors you look up and analyse appear here.
         </p>
       )}
 
@@ -183,7 +187,7 @@ export default function History({ dbAvailable, autoReviews, openBusiness, busine
                     <Button variant={st ? "quiet" : "primary"} className={small} aria-expanded={!!analysing[s.id]}
                       onClick={() => setAnalysing((a) => ({ ...a, [s.id]: !a[s.id] }))}>{analysing[s.id] ? "Close" : st ? "Analyse again" : "Analyse"}</Button>
                     <Button variant="quiet" className={small} onClick={() => openBusiness(s.name)}>Details</Button>
-                    <Button variant="quiet" className={small} onClick={() => markMine(s.name)}>{isMine ? "Not mine" : "This is mine"}</Button>
+                    {!fixedName && <Button variant="quiet" className={small} onClick={() => markMine(s.name)}>{isMine ? "Not mine" : "This is mine"}</Button>}
                     <Button variant="quiet" className={small} onClick={() => removeSearch(s.id)} aria-label={`Remove ${s.name} from history`}>Remove</Button>
                   </div>
                   {analysing[s.id] && (

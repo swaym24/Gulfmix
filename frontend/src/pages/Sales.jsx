@@ -3,6 +3,7 @@ import { api, ensureWorkspace, getWorkspaceKey, loadPref, savePref } from "../li
 import { Button, ErrorNote } from "../components/ui";
 import SalesChart from "../components/SalesChart";
 import InstantAnalysis from "../components/InstantAnalysis";
+import AskSales from "../components/AskSales";
 
 const CURRENCIES = ["AED", "USD", "INR"];
 const STATUS = {
@@ -242,9 +243,11 @@ export default function Sales({ dbAvailable, business, autoReviews, aiEnabled, f
         </div>
       </section>
 
+      <div className="mt-12 max-w-3xl"><AskSales currency={currency} aiEnabled={aiEnabled} /></div>
+
       {data.branch_table.length > 0 && (
         <section aria-labelledby="branches-title" className="mt-12">
-          <h2 id="branches-title" className="text-[26px] font-semibold">Branches: where to act first</h2>
+          <h2 id="branches-title" className="text-[26px] font-semibold">Branches: Where to act first</h2>
           <p className="mt-1 text-[15px] text-ink-soft">Falling sales and rising complaints together come first. Last 4 weeks.</p>
           <div className="mt-4 overflow-x-auto">
             <table className="w-full min-w-[760px] text-left text-[15px]">

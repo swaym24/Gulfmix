@@ -24,6 +24,43 @@ workspaces = Table(
     Column("key", String(64), unique=True, nullable=False, index=True),
     Column("business", String(120), nullable=False, default=""),
     Column("created_at", DateTime(timezone=True), nullable=False),
+    Column("business_type", String(40), nullable=False, default=""),   # restaurant, retail, clothing, hotel, services, private
+    Column("currency", String(3), nullable=False, default="AED"),
+    Column("branches", Text, nullable=False, default="[]"),          # JSON list of {"name", "area"}
+    Column("review_sources", Text, nullable=False, default="[]"),    # JSON list, e.g. ["google", "upload"]
+    Column("setup_done", Integer, nullable=False, default=0),
+)
+users = Table(
+    "users", meta,
+    Column("id", Integer, primary_key=True),
+    Column("google_sub", String(64), unique=True, nullable=False, index=True),
+    Column("email", String(200), nullable=False, index=True),
+    Column("name", String(200), nullable=False, default=""),
+    Column("picture", String(500), nullable=False, default=""),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+)
+members = Table(
+    "members", meta,
+    Column("id", Integer, primary_key=True),
+    Column("workspace_id", Integer, ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False, index=True),
+    Column("user_id", Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True),
+    Column("role", String(20), nullable=False, default="staff"),     # owner or staff
+    Column("created_at", DateTime(timezone=True), nullable=False),
+    UniqueConstraint("workspace_id", "user_id", name="uq_member"),
+)
+invites = Table(
+    "invites", meta,
+    Column("id", Integer, primary_key=True),
+    Column("workspace_id", Integer, ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False, index=True),
+    Column("email", String(200), nullable=False, index=True),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+)
+sessions = Table(
+    "sessions", meta,
+    Column("token_hash", String(64), primary_key=True),             # we only keep a hash of the session token
+    Column("user_id", Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+    Column("expires_at", DateTime(timezone=True), nullable=False),
 )
 uploads = Table(
     "uploads", meta,
@@ -48,6 +85,7 @@ reviews = Table(
     Column("style", String(16), nullable=False),
     Column("topic", String(40), nullable=False),
     Column("review_date", Date, nullable=True),                 # when the customer wrote it (for trends next to sales)
+    Column("replied", Integer, nullable=True),                  # 1 = the business replied, 0 = not yet, empty = unknown
 )
 sales = Table(
     "sales", meta,
@@ -114,9 +152,19 @@ def init():
         if "branch" not in cols:
             c.execute(text("ALTER TABLE uploads ADD COLUMN branch VARCHAR(120) NOT NULL DEFAULT ''"))
     rcols = {c["name"] for c in inspect(engine).get_columns("reviews")}
-    if "review_date" not in rcols:
-        with engine.begin() as c:
+    with engine.begin() as c:
+        if "review_date" not in rcols:
             c.execute(text("ALTER TABLE reviews ADD COLUMN review_date DATE"))
+        if "replied" not in rcols:
+            c.execute(text("ALTER TABLE reviews ADD COLUMN replied INTEGER"))
+    wcols = {c["name"] for c in inspect(engine).get_columns("workspaces")}
+    adds = {"business_type": "VARCHAR(40) NOT NULL DEFAULT ''", "currency": "VARCHAR(3) NOT NULL DEFAULT 'AED'",
+            "branches": "TEXT NOT NULL DEFAULT '[]'", "review_sources": "TEXT NOT NULL DEFAULT '[]'",
+            "setup_done": "INTEGER NOT NULL DEFAULT 0"}
+    with engine.begin() as c:
+        for col, ddl in adds.items():
+            if col not in wcols:
+                c.execute(text(f"ALTER TABLE workspaces ADD COLUMN {col} {ddl}"))
 
 
 def kind():
@@ -169,7 +217,8 @@ def save_upload(ws_id: int, label: str, batch: dict, owner: str = "", branch: st
         ).returning(uploads.c.id)).scalar_one()
         c.execute(insert(reviews), [
             {"upload_id": upload_id, "text": r["text"], "sentiment": r["sentiment"], "confidence": r["confidence"],
-             "style": r["style"], "topic": r["topic"], "review_date": _as_date(r.get("date"))} for r in batch["rows"]
+             "style": r["style"], "topic": r["topic"], "review_date": _as_date(r.get("date")),
+             "replied": (None if r.get("replied") is None else int(bool(r["replied"])))} for r in batch["rows"]
         ])
     return upload_id
 
@@ -367,3 +416,190 @@ def mark_synced(ws_id: int, provider: str):
 def remove_integration(ws_id: int, provider: str):
     with engine.begin() as c:
         c.execute(delete(integrations).where(integrations.c.workspace_id == ws_id, integrations.c.provider == provider))
+
+
+# ---------- company profile ----------
+
+def company(ws: dict) -> dict:
+    import json as _json
+    return {"name": ws.get("business", ""), "business_type": ws.get("business_type") or "",
+            "currency": ws.get("currency") or "AED", "branches": _json.loads(ws.get("branches") or "[]"),
+            "review_sources": _json.loads(ws.get("review_sources") or "[]"), "setup_done": bool(ws.get("setup_done"))}
+
+
+def update_company(ws_id: int, **fields):
+    import json as _json
+    vals = {}
+    if "name" in fields:
+        vals["business"] = str(fields["name"]).strip()[:120]
+    if "business_type" in fields:
+        vals["business_type"] = str(fields["business_type"])[:40]
+    if "currency" in fields:
+        vals["currency"] = str(fields["currency"]).upper()[:3]
+    if "branches" in fields:
+        clean = [{"name": str(b.get("name", "")).strip()[:120], "area": str(b.get("area", "")).strip()[:200]}
+                 for b in fields["branches"] if str(b.get("name", "")).strip()][:50]
+        vals["branches"] = _json.dumps(clean)
+    if "review_sources" in fields:
+        vals["review_sources"] = _json.dumps([str(x)[:30] for x in fields["review_sources"]][:10])
+    if "setup_done" in fields:
+        vals["setup_done"] = int(bool(fields["setup_done"]))
+    if vals:
+        with engine.begin() as c:
+            c.execute(workspaces.update().where(workspaces.c.id == ws_id).values(**vals))
+
+
+def get_workspace_by_id(ws_id: int):
+    with engine.connect() as c:
+        row = c.execute(select(workspaces).where(workspaces.c.id == ws_id)).mappings().first()
+    return dict(row) if row else None
+
+
+def rotate_key(ws_id: int) -> str:
+    """New private code for a company, e.g. after removing a staff member. Old code stops working."""
+    key = secrets.token_urlsafe(24)
+    with engine.begin() as c:
+        c.execute(workspaces.update().where(workspaces.c.id == ws_id).values(key=key))
+    return key
+
+
+def my_reviews(ws_id: int, my_name: str = "") -> list:
+    """All of my own company's saved reviews (any source), newest first, without duplicates."""
+    with engine.connect() as c:
+        rows = c.execute(
+            select(reviews.c.id, reviews.c.text, reviews.c.sentiment, reviews.c.confidence, reviews.c.style, reviews.c.topic,
+                   reviews.c.review_date, reviews.c.replied, uploads.c.branch, uploads.c.label, uploads.c.created_at)
+            .select_from(reviews.join(uploads, reviews.c.upload_id == uploads.c.id))
+            .where(uploads.c.workspace_id == ws_id, func.lower(uploads.c.owner).in_(["", my_name.strip().lower()]))
+            .order_by(uploads.c.created_at.desc(), reviews.c.id)
+        ).mappings().all()
+    seen, out = set(), []
+    for r in rows:
+        k = (r["text"].strip().lower(), r["review_date"], r["branch"])
+        if k in seen:
+            continue
+        seen.add(k)
+        out.append({"id": r["id"], "text": r["text"], "sentiment": r["sentiment"], "confidence": r["confidence"], "style": r["style"],
+                    "topic": r["topic"], "date": r["review_date"].isoformat() if r["review_date"] else None,
+                    "replied": None if r["replied"] is None else bool(r["replied"]), "branch": r["branch"] or "",
+                    "source": "Google" if "(Google reviews)" in r["label"] else ("Sample" if r["label"].startswith("Sample") else r["label"])})
+    out.sort(key=lambda x: x["date"] or "", reverse=True)
+    return out
+
+
+# ---------- people: Google sign-in, staff, sessions ----------
+
+def upsert_user(sub: str, email: str, name: str = "", picture: str = "") -> dict:
+    with engine.begin() as c:
+        row = c.execute(select(users).where(users.c.google_sub == sub)).mappings().first()
+        if row:
+            c.execute(users.update().where(users.c.id == row["id"]).values(email=email, name=name[:200], picture=picture[:500]))
+            uid = row["id"]
+        else:
+            uid = c.execute(insert(users).values(google_sub=sub, email=email.lower(), name=name[:200], picture=picture[:500],
+                                                 created_at=_now()).returning(users.c.id)).scalar_one()
+    return {"id": uid, "email": email.lower(), "name": name, "picture": picture}
+
+
+def memberships(user_id: int) -> list:
+    with engine.connect() as c:
+        rows = c.execute(select(members.c.role, workspaces.c.id, workspaces.c.key, workspaces.c.business)
+                         .select_from(members.join(workspaces, members.c.workspace_id == workspaces.c.id))
+                         .where(members.c.user_id == user_id).order_by(members.c.id)).mappings().all()
+    return [{"role": r["role"], "workspace_id": r["id"], "key": r["key"], "name": r["business"]} for r in rows]
+
+
+def member_count(ws_id: int) -> int:
+    with engine.connect() as c:
+        return c.execute(select(func.count()).select_from(members).where(members.c.workspace_id == ws_id)).scalar_one()
+
+
+def add_member(ws_id: int, user_id: int, role: str = "staff"):
+    with engine.begin() as c:
+        exists = c.execute(select(members.c.id).where(members.c.workspace_id == ws_id, members.c.user_id == user_id)).first()
+        if not exists:
+            c.execute(insert(members).values(workspace_id=ws_id, user_id=user_id, role=role, created_at=_now()))
+
+
+def role_of(ws_id: int, user_id: int):
+    with engine.connect() as c:
+        r = c.execute(select(members.c.role).where(members.c.workspace_id == ws_id, members.c.user_id == user_id)).first()
+    return r[0] if r else None
+
+
+def list_members(ws_id: int) -> dict:
+    with engine.connect() as c:
+        people = c.execute(select(users.c.id, users.c.email, users.c.name, members.c.role)
+                           .select_from(members.join(users, members.c.user_id == users.c.id))
+                           .where(members.c.workspace_id == ws_id).order_by(members.c.id)).mappings().all()
+        inv = c.execute(select(invites.c.id, invites.c.email).where(invites.c.workspace_id == ws_id)).mappings().all()
+    return {"members": [dict(p) for p in people], "invites": [dict(i) for i in inv]}
+
+
+def add_invite(ws_id: int, email: str):
+    email = email.strip().lower()
+    with engine.begin() as c:
+        c.execute(delete(invites).where(invites.c.workspace_id == ws_id, invites.c.email == email))
+        c.execute(insert(invites).values(workspace_id=ws_id, email=email, created_at=_now()))
+
+
+def remove_invite(ws_id: int, invite_id: int):
+    with engine.begin() as c:
+        c.execute(delete(invites).where(invites.c.workspace_id == ws_id, invites.c.id == invite_id))
+
+
+def take_invites(email: str) -> list:
+    """Workspaces that invited this email; the invites are used up."""
+    email = email.strip().lower()
+    with engine.begin() as c:
+        rows = c.execute(select(invites.c.workspace_id).where(invites.c.email == email)).all()
+        c.execute(delete(invites).where(invites.c.email == email))
+    return [r[0] for r in rows]
+
+
+def remove_member(ws_id: int, user_id: int):
+    with engine.begin() as c:
+        c.execute(delete(members).where(members.c.workspace_id == ws_id, members.c.user_id == user_id))
+
+
+def _hash(token: str) -> str:
+    import hashlib
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def new_session(user_id: int, days: int = 30) -> str:
+    from datetime import timedelta as _td
+    token = secrets.token_urlsafe(32)
+    with engine.begin() as c:
+        c.execute(insert(sessions).values(token_hash=_hash(token), user_id=user_id, created_at=_now(),
+                                          expires_at=_now() + _td(days=days)))
+    return token
+
+
+def session_user(token: str):
+    if not token:
+        return None
+    with engine.connect() as c:
+        row = c.execute(select(users, sessions.c.expires_at)
+                        .select_from(sessions.join(users, sessions.c.user_id == users.c.id))
+                        .where(sessions.c.token_hash == _hash(token))).mappings().first()
+    if not row:
+        return None
+    exp = row["expires_at"]
+    if exp.tzinfo is None:
+        exp = exp.replace(tzinfo=timezone.utc)
+    if exp < _now():
+        return None
+    return {"id": row["id"], "email": row["email"], "name": row["name"], "picture": row["picture"]}
+
+
+def end_session(token: str):
+    with engine.begin() as c:
+        c.execute(delete(sessions).where(sessions.c.token_hash == _hash(token)))
+
+
+def set_replied(ws_id: int, review_id: int, replied: bool) -> bool:
+    with engine.begin() as c:
+        n = c.execute(reviews.update().where(reviews.c.id == review_id, reviews.c.upload_id.in_(
+            select(uploads.c.id).where(uploads.c.workspace_id == ws_id))).values(replied=int(replied))).rowcount
+    return n > 0
