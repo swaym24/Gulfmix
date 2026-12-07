@@ -6,6 +6,8 @@ import InstantAnalysis from "../components/InstantAnalysis";
 import AskSales from "../components/AskSales";
 import ManualSales from "../components/ManualSales";
 import MLInsights from "../components/MLInsights";
+import Targets from "../components/Targets";
+import Products from "../components/Products";
 
 const CURRENCIES = ["AED", "USD", "INR"];
 const STATUS = {
@@ -68,7 +70,7 @@ export default function Sales({ dbAvailable, company, business, autoReviews, aiE
   }
   const upload = (file) => file && run("upload", async () => {
     const r = await api.salesUpload(file, fileCurrency);
-    setNote(`Saved ${r.saved} days of sales (${r.first_day} to ${r.last_day})${r.skipped ? `. Skipped ${r.skipped} rows without a date or amount` : ""}.`);
+    setNote(`Saved ${r.saved} days of sales (${r.first_day} to ${r.last_day})${r.products ? `, with ${r.products} products` : ""}${r.skipped ? `. Skipped ${r.skipped} rows without a date or amount` : ""}.`);
   });
   const sample = () => run("sample", () => api.salesSample());
   const clear = () => window.confirm("Remove all sales from GulfMix? Your reviews stay.") && run("clear", () => api.salesClear());
@@ -223,6 +225,7 @@ export default function Sales({ dbAvailable, company, business, autoReviews, aiE
           </div>
         )}
       </dl>
+
       {f?.available && (
         <p className="mt-3 max-w-[90ch] text-[13px] text-ink-soft">
           {conf}, based on {f.weeks_used} weeks{f.method === "year_on_year" ? `, comparing each week with the same week last year (${signed(f.growth_per_year)} a year)` : ` (${signed(f.growth_per_year)} a year trend)`}.
@@ -242,6 +245,9 @@ export default function Sales({ dbAvailable, company, business, autoReviews, aiE
           ) : f.ml.reason ? `Machine-learning forecast not used: ${f.ml.reason}` : null}
         </p>
       )}
+
+      <Targets rows={data.targets} company={company} branches={(data.branches || []).filter(Boolean)} rate={data.rate || 1}
+        currency={currency} money={money} onSaved={() => load()} />
 
       {data.pace?.available && (
         <section aria-labelledby="pace-title" className="mt-12">
@@ -296,6 +302,8 @@ export default function Sales({ dbAvailable, company, business, autoReviews, aiE
           {explain && <div className="mt-4 whitespace-pre-wrap rounded-2xl border border-line bg-card px-5 py-4 text-[15px] leading-relaxed">{explain}</div>}
         </div>
       </section>
+
+      <Products p={data.products} money={money} />
 
       <MLInsights currency={currency} money={money} compact={compact} />
 
@@ -377,6 +385,9 @@ export default function Sales({ dbAvailable, company, business, autoReviews, aiE
             {typing ? "Close" : "Type in a day's sales"}
           </Button>
         )}
+        <Button variant="quiet" className="!px-4 !py-1.5 text-[14px]" onClick={() => run("export", () => api.exportExcel(currency))} disabled={!!busy}>
+          {busy === "export" ? "Preparing…" : "Download Excel"}
+        </Button>
         <Button variant="quiet" className="!px-4 !py-1.5 text-[14px]" onClick={clear}>Remove all sales</Button>
         {typing && <div className="w-full"><ManualSales company={company} compact onSaved={() => load()} /></div>}
       </section>

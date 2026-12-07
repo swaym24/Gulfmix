@@ -4,12 +4,15 @@ Run locally:   uvicorn app.main:app --reload --port 8000
 Docs:          http://localhost:8000/docs
 """
 from typing import Optional
+import asyncio
 import csv
+import re
+import secrets
 import io
 import json
 import os
 from datetime import date, datetime, timedelta, timezone
-from collections import Counter
+from collections import Counter, defaultdict
 
 from dotenv import load_dotenv
 from fastapi import BackgroundTasks, FastAPI, File, Form, Header, HTTPException, UploadFile
@@ -26,7 +29,7 @@ from . import model as model_mod  # noqa: E402
 from . import places  # noqa: E402
 from . import google_reviews  # noqa: E402
 from . import fx, foodics, sales, sample_data  # noqa: E402
-from . import anomalies, bookings_io, complaint_cost, noshow, sample_bookings  # noqa: E402
+from . import anomalies, bookings_io, complaint_cost, noshow, notify, sample_bookings  # noqa: E402
 from . import auth, mailer  # noqa: E402
 from .text_utils import detect_style, tokens_with_script  # noqa: E402
 
@@ -96,7 +99,7 @@ def _topic_info():
 
 @app.get("/health")
 def health():
-    return {"status": "ok", "model": MODEL.name, "demo_mode": DEMO, "ai_enabled": ai.ai_enabled(),
+    return {"status": "ok", "model": MODEL.name, "model_info": getattr(MODEL, "info", None), "demo_mode": DEMO, "ai_enabled": ai.ai_enabled(),
             "database": db.kind() if DB_OK else None, "topic_model": _topic_info(), "auto_reviews": google_reviews.enabled(), "foodics": foodics.enabled(),
             "google_sign_in": auth.enabled(), "email_codes_sent": mailer.enabled()}
 
@@ -462,7 +465,8 @@ def _convert(obj, rate):
     """Converts every money field in the dashboard from AED to the chosen currency."""
     money = {"amount", "total", "last_12_months", "avg_week", "last_4_weeks", "expected", "low", "high",
              "last_week_total", "last_year_total", "avg_ticket", "avg_ticket_last_week", "year_to_date", "next_week_estimate",
-             "next_month", "next_3_months", "next_6_months", "cost_per_year", "expected_amount", "actual_amount", "annual_sales"}
+             "next_month", "next_3_months", "next_6_months", "cost_per_year", "expected_amount", "actual_amount", "annual_sales",
+             "target", "so_far", "heading_for", "gap", "needed_per_day"}
     if isinstance(obj, dict):
         return {k: (round(v * rate, 2) if k in money and isinstance(v, (int, float)) else _convert(v, rate)) for k, v in obj.items()}
     if isinstance(obj, list):
@@ -493,9 +497,11 @@ async def sales_upload(file: UploadFile = File(...), currency: str = Form(defaul
     except ValueError as e:
         raise HTTPException(400, str(e))
     db.upsert_sales(ws["id"], rows, "upload")
+    n_products = db.upsert_products(ws["id"], [{**p, "amount": p["amount"] / rate} for p in parsed.get("products", [])])
     days = sorted({r["day"] for r in rows})
     return {"saved": len(rows), "skipped": parsed["skipped"], "first_day": days[0].isoformat(), "last_day": days[-1].isoformat(),
-            "branches": sorted({r["branch"] for r in rows if r["branch"]}), "columns": parsed["columns"]}
+            "branches": sorted({r["branch"] for r in rows if r["branch"]}), "columns": parsed["columns"],
+            "products": len({p["product"] for p in parsed.get("products", [])}) if n_products else 0}
 
 
 @app.get("/sales/dashboard")
@@ -513,6 +519,9 @@ async def sales_dashboard(currency: str = "AED", x_workspace_key: Optional[str] 
                 sources=sorted({x["source"] for x in rows}),
                 foodics={"available": foodics.enabled(), "connected": bool(conn),
                          "last_sync": conn["last_sync"].isoformat() if conn and conn.get("last_sync") else None})
+    company = db.company(ws)
+    data["targets"] = _convert({"rows": sales.target_progress(rows, company["targets"])}, rate)["rows"]
+    data["products"] = _convert(sales.products_report(db.product_rows(ws["id"])), rate)
     return data
 
 
@@ -551,9 +560,18 @@ async def sales_sample(x_workspace_key: Optional[str] = Header(default=None)):
         if u["label"].startswith("Sample reviews"):
             db.delete_upload(ws["id"], u["id"])
     db.upsert_sales(ws["id"], rows, "sample")
+    db.upsert_products(ws["id"], sample_data.products(rows))
+    last = max(r["day"] for r in rows)
+    if not db.company(ws)["targets"]:                      # a target to show how tracking works: last year's month + 12%
+        ly = sum(r["amount"] for r in rows if r["day"].year == last.year - 1 and r["day"].month == last.month)
+        if ly:
+            db.update_company(ws["id"], targets={last.strftime("%Y-%m"): round(ly * 1.12, -3)})
+    # the sample reuses a few dozen review texts: read each distinct text once (fast even with the full model on CPU)
+    unique = sorted({t for items in by_branch.values() for t, _, _ in items})
+    read = dict(zip(unique, MODEL.predict(unique)))
     for branch, items in by_branch.items():
         texts = [t for t, _, _ in items]
-        probs = MODEL.predict(texts)
+        probs = [read[t] for t in texts]
         rnd = __import__("random").Random(branch)
         result_rows = [{**_result(t, p, topic), "date": d.isoformat(),
                         "replied": rnd.random() < (0.45 if _result(t, p, topic)["sentiment"] == "negative" else 0.7)}
@@ -677,6 +695,161 @@ def bookings_dashboard(currency: str = "AED", x_workspace_key: Optional[str] = H
                                                       for u in data["model"]["upcoming"]]}
     data["currency"] = currency.upper() if currency.upper() in r["rates"] else "AED"
     return data
+
+
+# ---------- reviews that arrive by themselves ----------
+
+class LinkIn(BaseModel):
+    branch: str = Field("", max_length=120)
+    name: str = Field(..., min_length=1, max_length=160)
+    address: str = Field("", max_length=240)
+
+
+async def _refresh_branch(ws: dict, branch: dict) -> dict:
+    """Fetch the branch's newest Google reviews and keep only the ones GulfMix hasn't seen, so history builds up."""
+    place = branch.get("place") or {}
+    got = await google_reviews.fetch(place["name"], place.get("address", ""))
+    seen = {r["text"].strip() for r in db.my_reviews(ws["id"], ws.get("business", ""))}
+    new = [r for r in got["reviews"] if r["text"].strip() not in seen]
+    if not new:
+        return {"branch": branch["name"], "new": 0, "place": got["place"]}
+    label = f"{ws.get('business') or place['name']} {branch['name']} (Google reviews, {date.today().isoformat()})"
+    await _analyze_many([r["text"] for r in new], ws["key"], label, "", dates=[_parse_day(r["date"]) for r in new],
+                        branch=branch["name"], replied=[r.get("replied") for r in new])
+    return {"branch": branch["name"], "new": len(new), "place": got["place"]}
+
+
+@app.post("/reviews/link")
+async def reviews_link(body: LinkIn, x_workspace_key: Optional[str] = Header(default=None)):
+    """Link a branch to its Google listing and bring in its reviews now. After that they refresh every week."""
+    ws = _need_ws(x_workspace_key)
+    company = db.company(ws)
+    branches = company["branches"] or [{"name": body.branch or company["name"] or "Main", "area": ""}]
+    target = next((b for b in branches if b["name"] == body.branch), branches[0])
+    target["place"] = {"name": body.name.strip(), "address": body.address.strip()}
+    try:
+        res = await _refresh_branch(ws, target)
+    except google_reviews.ReviewsError as e:
+        raise HTTPException(503, str(e))
+    target["place"] = {"name": res["place"]["name"], "address": res["place"].get("address") or body.address}
+    db.update_company(ws["id"], branches=branches)
+    return res
+
+
+@app.post("/reviews/refresh")
+async def reviews_refresh(x_workspace_key: Optional[str] = Header(default=None)):
+    ws = _need_ws(x_workspace_key)
+    linked = [b for b in db.company(ws)["branches"] if b.get("place")]
+    if not linked:
+        raise HTTPException(400, "Link a branch to its Google listing first.")
+    out = []
+    for b in linked:
+        try:
+            out.append(await _refresh_branch(ws, b))
+        except google_reviews.ReviewsError as e:
+            raise HTTPException(503, str(e))
+    return {"branches": out, "new": sum(o["new"] for o in out)}
+
+
+# ---------- emails GulfMix sends by itself ----------
+
+@app.post("/tasks/daily")
+async def tasks_daily(x_tasks_token: Optional[str] = Header(default=None)):
+    """Called every morning by the GitHub Actions schedule: alerts, Monday reports, weekly review refresh."""
+    expected = os.getenv("TASKS_TOKEN", "").strip()
+    if not expected or not x_tasks_token or not secrets.compare_digest(expected, x_tasks_token.strip()):
+        raise HTTPException(403, "Wrong or missing task token.")
+    _need_db()
+    pending = []
+
+    def refresh(ws):
+        linked = [b for b in db.company(ws)["branches"] if b.get("place")]
+        if linked and google_reviews.enabled():
+            pending.append(ws)
+            return {"queued": len(linked)}
+        return {"skipped": "no Google listing linked"}
+    report = await asyncio.get_running_loop().run_in_executor(None, lambda: notify.run_daily(refresh_reviews=refresh))
+    for ws in pending:
+        for b in [b for b in db.company(ws)["branches"] if b.get("place")]:
+            try:
+                await _refresh_branch(ws, b)
+            except Exception as e:
+                print("Review refresh failed for", ws.get("business"), b["name"], e)
+    return report
+
+
+@app.post("/notifications/test")
+def notifications_test(authorization: Optional[str] = Header(default=None), x_workspace_key: Optional[str] = Header(default=None)):
+    """Send last week's report to me now, to see what the Monday email looks like."""
+    user = _need_user(authorization)
+    ws = _need_ws(x_workspace_key)
+    if not db.role_of(ws["id"], user["id"]):
+        raise HTTPException(403, "You're not in this company.")
+    res = notify.weekly_for(ws, [user["email"]], force=True)
+    if res.get("reason"):
+        raise HTTPException(400, f"Nothing to send yet: {res['reason']}.")
+    return {**res, "to": user["email"], "email_ready": mailer.enabled()}
+
+
+# ---------- export ----------
+
+@app.get("/export/sales.xlsx")
+def export_xlsx(currency: str = "AED", x_workspace_key: Optional[str] = Header(default=None)):
+    """Everything in one Excel file: daily sales, weeks by branch, forecast, unusual days, products and reviews."""
+    from io import BytesIO
+    from openpyxl import Workbook
+    from openpyxl.styles import Font
+    from fastapi.responses import StreamingResponse
+    ws = _need_ws(x_workspace_key)
+    rows = db.sales_rows(ws["id"])
+    if not rows:
+        raise HTTPException(400, "Add sales first.")
+    r = fx.rates()
+    cur = currency.upper() if currency.upper() in r["rates"] else "AED"
+    rate = r["rates"][cur]
+    reviews = db.my_dated_reviews(ws["id"], ws.get("business", ""))
+    dash = sales.dashboard(rows, reviews)
+    wb = Workbook()
+
+    def sheet(title, header, data, first=False):
+        sh = wb.active if first else wb.create_sheet()
+        sh.title = title
+        sh.append(header)
+        for c in sh[1]:
+            c.font = Font(bold=True)
+        for d in data:
+            sh.append(d)
+        for col in sh.columns:
+            sh.column_dimensions[col[0].column_letter].width = max(12, min(48, max(len(str(c.value or "")) for c in col) + 2))
+        sh.freeze_panes = "A2"
+
+    sheet("Daily sales", ["Date", "Branch", "Channel", f"Sales ({cur})", "Orders"],
+          [[x["day"], x["branch"], x["channel"], round(x["amount"] * rate, 2), x["orders"]] for x in sorted(rows, key=lambda x: (x["day"], x["branch"]))], first=True)
+    weekly = defaultdict(float)
+    for x in rows:
+        weekly[(x["day"] - timedelta(days=x["day"].weekday()), x["branch"] or "All")] += x["amount"]
+    sheet("Weekly by branch", ["Week starting", "Branch", f"Sales ({cur})"],
+          [[w, b, round(v * rate, 2)] for (w, b), v in sorted(weekly.items())])
+    fc = dash.get("forecast", {})
+    if fc.get("available"):
+        sheet("Forecast", ["Week starting", f"Expected sales ({cur})"], [[f["week"], round(f["amount"] * rate, 2)] for f in fc["weekly"]])
+    found = anomalies.find(rows, reviews) if len({x["day"] for x in rows}) >= anomalies.MIN_DAYS else {}
+    if found.get("available"):
+        sheet("Unusual days", ["Date", f"Actual ({cur})", f"Expected ({cur})", "Difference %", "Around then"],
+              [[a["day"], round(a["actual_amount"] * rate, 2), round(a["expected_amount"] * rate, 2), a["gap_pct"], ", ".join(a["reasons"])] for a in found["all"]])
+    prods = db.product_rows(ws["id"])
+    if prods:
+        sheet("Products", ["Date", "Branch", "Product", "Quantity", f"Sales ({cur})"],
+              [[p["day"], p["branch"], p["product"], p["quantity"], round(p["amount"] * rate, 2)] for p in sorted(prods, key=lambda p: p["day"])])
+    mine = db.my_reviews(ws["id"], ws.get("business", ""))
+    if mine:
+        sheet("Reviews", ["Date", "Branch", "Review", "Sentiment", "Topic", "Replied"],
+              [[m.get("date") or "", m.get("branch") or "", m["text"], m["sentiment"], m.get("topic") or "",
+                "yes" if m.get("replied") else "no" if m.get("replied") is not None else ""] for m in mine])
+    buf = BytesIO(); wb.save(buf); buf.seek(0)
+    name = re.sub(r"[^A-Za-z0-9 _-]", "", ws.get("business") or "GulfMix").strip() or "GulfMix"
+    return StreamingResponse(buf, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                             headers={"Content-Disposition": f'attachment; filename="{name} sales.xlsx"'})
 
 
 class ExplainIn(BaseModel):
@@ -905,6 +1078,9 @@ class CompanyIn(BaseModel):
     review_sources: Optional[List[str]] = None
     setup_done: Optional[bool] = None
     bookings: Optional[bool] = None
+    notify_weekly: Optional[bool] = None
+    notify_alerts: Optional[bool] = None
+    targets: Optional[dict] = None
 
 
 BUSINESS_TYPES = {"restaurant", "retail", "clothing", "hotel", "services", "private"}

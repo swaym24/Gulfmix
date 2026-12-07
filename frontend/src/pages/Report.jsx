@@ -88,7 +88,8 @@ export default function Report({ company, dbAvailable, aiEnabled, go }) {
             {rep.vs_last_week != null && <span className={tone(rep.vs_last_week)}>, {signed(rep.vs_last_week)}</span>}
           </h1>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="no-print flex flex-wrap items-center gap-2">
+          <Button variant="quiet" className="!px-4 !py-1.5 text-[14px]" onClick={() => window.print()}>Download PDF</Button>
           <label className="flex items-center gap-2 text-[14px] text-ink-soft">
             Week
             <select value={rep.week} onChange={(e) => { setWeek(e.target.value); load(currency, e.target.value); }}
@@ -178,7 +179,7 @@ export default function Report({ company, dbAvailable, aiEnabled, go }) {
         ) : <p className="mt-2 text-[14px] text-ink-soft">The written summary needs the AI key in the backend settings.</p>}
       </section>
 
-      <div className="mt-12 max-w-3xl"><AskSales currency={currency} aiEnabled={aiEnabled} /></div>
+      <div className="no-print mt-12 max-w-3xl"><AskSales currency={currency} aiEnabled={aiEnabled} /></div>
     </div>
   );
 }

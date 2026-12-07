@@ -116,7 +116,7 @@ def find(sales: list, reviews: list, recent_days: int = 120, limit: int = 8) -> 
                 if abs(m) > 0.05:
                     why.append(f"mostly at {b}")
         if i == 0 or i == len(days) - 1:
-            why.append("first or last day in your data (may be a part day)")
+            why.append("it's the first or latest day in your data: if that day's sales weren't all entered yet, that explains it")
         flagged.append({"day": d.isoformat(), "actual_amount": round(float(np.exp(logy[i])), 2),
                         "expected_amount": round(float(np.exp(pred[i] + np.median(logy - pred))), 2),
                         "gap_pct": round(float(gap[i]) * 100, 1), "z": round(float(z[i]), 1),
@@ -128,4 +128,5 @@ def find(sales: list, reviews: list, recent_days: int = 120, limit: int = 8) -> 
     return {"available": True, "days_checked": len(days), "unusual_total": sum(not x["explained"] for x in flagged),
             "explained_total": sum(x["explained"] for x in flagged),
             "typical_error": round(typical_error, 1), "recent": recent[:limit], "recent_days": recent_days,
+            "all": sorted(flagged, key=lambda x: x["day"], reverse=True)[:300],
             "rule": f"at least {int(MIN_GAP * 100)}% off and {Z} robust standard deviations from what the model expected"}

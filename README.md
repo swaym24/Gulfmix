@@ -56,16 +56,18 @@ Open http://localhost:5173.
 
 ## 2. Plug in your trained model
 
-The server runs a small **8-bit ONNX** copy of the fine-tuned model (about 4x smaller, almost identical answers), so it fits in Render's free 512 MB.
+The full fine-tuned model (XLM-RoBERTa) needs about 1.6 GB of memory, and Render's free plan has 512 MB.
+So the live server runs a **distilled** copy: a small, fast model trained to copy the full model's answers
+(hashed character n-grams + logistic regression, under 1 MB, about 130 MB of memory for the whole server).
 
-1. In Colab, run **`notebooks/GulfMix.ipynb`** (the final GulfMix model) to the end. It uploads the model to `your-hf-username/GulfMix` (Hugging Face model repos are free).
-2. In `backend/.env` set:
-
-```
-MODEL_ID=your-hf-username/GulfMix
-```
-
-3. Restart the backend. `/health` should show your model name and `"demo_mode": false`.
+1. In Colab, run **`notebooks/GulfMix.ipynb`** (the full model) to the end. It uploads it to `your-hf-username/GulfMix`.
+2. Run **`notebooks/GulfMix_Distill.ipynb`**. It teaches the small model from the full one and uploads
+   `sentiment_small.npz` to the same repo, but only if it beats the keyword rules on the human-written Gulf test set.
+   The notebook prints the small model's score next to the full model's so you can see what is lost.
+3. In `backend/.env` set `MODEL_ID=your-hf-username/GulfMix`, and choose:
+   - `SENTIMENT_MODEL=full` on your laptop (the full model, needs ~2 GB of memory)
+   - `SENTIMENT_MODEL=small` on Render (already set in `render.yaml`)
+4. Restart the backend. `/health` shows which model is running; Insights > Models shows its scores.
 
 ## 3. Turn on the AI (free)
 
@@ -100,6 +102,7 @@ Treat this string like a password: never put it on GitHub.
    - `LLM_API_KEY` = your Groq key (or leave empty for now)
    - `MODEL_ID` = `your-hf-username/GulfMix` (or leave empty for demo mode)
    - `DATABASE_URL` = your Neon connection string
+   - `BREVO_API_KEY` and `EMAIL_FROM` for emails (see "Emails" below)
 5. Click **Deploy Blueprint**. Two services build: **gulfmix-api** (backend, ~5 min) and **gulfmix** (website, ~2 min).
 6. Open the **gulfmix** service → its URL (e.g. `https://gulfmix.onrender.com`) is your live app.
 7. Optional, for security: in **gulfmix-api → Environment**, change `FRONTEND_ORIGIN` from `*` to your website URL.
@@ -141,6 +144,42 @@ code is printed in the backend terminal, which is fine on your laptop. Google an
 The owner invites staff by email; they sign in (Google or emailed code) and join the same company. Removing someone changes the
 company's private code so their old copy stops working. People can still try GulfMix without an account.
 
+## Emails: weekly report and unusual-day alerts (free)
+
+GulfMix emails each company's members:
+- **every Monday**: last week's report (sales against the week before, unusual days, top complaints, reviews to answer)
+- **on an unusual day**: an alert when a day in the last 3 days sold far more or less than expected and nothing explains it
+
+Each member turns these on or off in **Account**, and can send themselves last week's report with one button to check.
+
+1. Emails go through Brevo (free, 300 a day): sign up at https://brevo.com, then **SMTP & API → API keys** → create a key
+   (it starts with `xkeysib-`). Under **Senders**, add and verify the address you send from.
+   In **Security → Authorized IPs**, keep IP blocking off for API keys (Render's address changes).
+2. Set `BREVO_API_KEY` and `EMAIL_FROM` in `backend/.env` and in Render (gulfmix-api → Environment).
+3. A free Render server sleeps, so a free **GitHub Actions** schedule wakes it every morning at 07:15 Dubai time
+   (`.github/workflows/gulfmix-daily.yml`). It needs two repository secrets (GitHub → Settings → Secrets and variables → Actions):
+   - `GULFMIX_API_URL` = your API address, e.g. `https://gulfmix-api.onrender.com`
+   - `GULFMIX_TASKS_TOKEN` = the `TASKS_TOKEN` value Render generated (gulfmix-api → Environment)
+4. Test it: GitHub → **Actions → GulfMix daily emails → Run workflow**. Each email is sent once, however often it runs.
+
+The same morning run also checks each linked Google listing for new reviews (see below).
+
+## Your own Google reviews
+
+In setup (or on the Reviews page), click **Find on Google** next to a branch and pick its listing. GulfMix pulls
+its newest reviews, reads them, and checks for new ones every morning (or when you click **Check for new reviews**).
+Only reviews it hasn't seen are added, so your history keeps growing. Needs `SERPAPI_KEY` (2 searches per check).
+Without it, upload a Google Takeout file or a CSV instead.
+
+## Targets, products and exports
+
+- **Monthly targets** (Insights): set one for the company and/or each branch. The bar shows sales so far, where the
+  month is heading (remaining days at the same weekday's recent average) and how much a day is still needed.
+- **Products**: if the sales file has an item column (item, product, menu item, service…), with optional quantity,
+  GulfMix shows which products make 80% of sales and which are rising or falling over the last 4 weeks.
+- **Download Excel** (Insights): daily sales, weekly sales by branch, the forecast, every unusual day, products and reviews.
+- **Download PDF** (Weekly report): prints the report cleanly, or saves it as a PDF.
+
 ## Sales next to reviews (Sales tab)
 
 Put a business's sales next to its reviews: weekly sales as a line, % negative reviews as bars, plain-word insights,
@@ -169,7 +208,7 @@ Review dates are kept from Google reviews, Google Takeout and CSV files with a d
 
 | Model | What it does | Method | Notebook |
 |---|---|---|---|
-| Sentiment | negative / neutral / positive in English, Arabic, Arabizi, mixed | fine-tuned XLM-RoBERTa, ONNX | `GulfMix.ipynb` |
+| Sentiment | negative / neutral / positive in English, Arabic, Arabizi, mixed | fine-tuned XLM-RoBERTa (ONNX), distilled into a small model for the server | `GulfMix.ipynb`, `GulfMix_Distill.ipynb` |
 | Review topics | food, delivery, price, staff, service, app, network, cleanliness, waiting time | hashed char n-gram TF-IDF + logistic regression | `GulfMix_Topics.ipynb` |
 | Sales forecast | next two years, weekly, with a range | LightGBM quantile models + UAE calendar (Ramadan, Eid, paydays) | `GulfMix_Sales_ML.ipynb` |
 | Growth pace | "if sales keep this pace" from 3+ weeks | damped Theil-Sen trend / year-on-year | `GulfMix_Sales_ML.ipynb` |
@@ -197,6 +236,19 @@ day's counts. Client phones and emails are hashed before saving.
 - **Gulf seed set** — our own test reviews, drafted with AI and checked by native Gulf Arabic speakers
 - Base model **XLM-RoBERTa** (MIT licence)
 
+## How the models were checked for overfitting
+
+- **Sales forecast**: tested on a separate simulator of UAE businesses (café, salon, shop, new business; summer dip,
+  Ramadan, Eid, paydays, promotions, noise) that the model never saw. Its weekly error is compared with a simple
+  "last 4 weeks" rule, and the gap between training and unseen error is reported. The model is only used for a company
+  when it beats the simple method on that company's own last 7–8 weeks (by 10% when there is less than a year of data).
+- Two leaks were found and fixed: the growth rate used in the test now comes only from weeks before the test, and the
+  no-show model no longer counts cancelled bookings in the "how busy was that day" feature.
+- **No-show risk**: training and unseen AUC are within about 0.02 of each other, so it isn't memorising.
+
 ## Limits
+
+- With under a year of sales, the forecast is only about as good as the simple rule; it gets clearly better with 12+ months.
+- The distilled sentiment model is a little less accurate than the full model; the Distill notebook shows by how much.
 
 The Gulf Arabizi test set is still small, spelling varies a lot between people, and sarcasm is hard for any model. Results are estimates; check important reviews yourself.

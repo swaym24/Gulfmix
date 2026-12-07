@@ -6,6 +6,7 @@ import EmailSignIn from "../components/EmailSignIn";
 import GoogleSignIn from "../components/GoogleSignIn";
 import ManualSales from "../components/ManualSales";
 import BookingsSetup from "../components/BookingsSetup";
+import GoogleLink from "../components/GoogleLink";
 
 const CURRENCIES = ["AED", "USD", "INR"];
 
@@ -51,7 +52,7 @@ export default function Setup({ company, signedIn, isOwner = true, autoReviews, 
     }
     if (last) { finish(); return; }
     // save the company before the sales and appointments steps, which need its branches
-    if (["Branches", "Reviews"].includes(current) && ["Sales", "Appointments"].includes(steps[step + 1])) saveDraft().then((ok) => ok && setStep(step + 1));
+    if (current === "Branches" || (current === "Reviews" && ["Sales", "Appointments"].includes(steps[step + 1]))) saveDraft().then((ok) => ok && setStep(step + 1));
     else setStep(step + 1);
   }
 
@@ -203,6 +204,13 @@ export default function Setup({ company, signedIn, isOwner = true, autoReviews, 
                 </label>
               ))}
             </div>
+            {sources.includes("google") && autoReviews && (
+              <div className="mt-6">
+                <h3 className="text-[16px] font-medium">Find each branch on Google</h3>
+                <p className="mb-3 mt-1 text-[13px] text-ink-soft">Its reviews come in now, and the newest ones are added every week.</p>
+                <GoogleLink company={{ ...company, name, branches: branches.filter((b) => b.name.trim()) }} autoReviews={autoReviews} />
+              </div>
+            )}
           </fieldset>
         )}
 

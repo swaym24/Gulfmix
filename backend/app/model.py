@@ -7,6 +7,12 @@ MODEL_ID can be:
   - a Hugging Face Hub repo:  "your-username/gulfmix-sentiment-web"
   - a local folder:           "../gulfmix_web"
 If MODEL_ID is empty, the API runs in DEMO mode with a small keyword model.
+
+SENTIMENT_MODEL chooses which version runs:
+  - "full" (default when MODEL_ID is set): the fine-tuned transformer. Needs about 1.6 GB of memory.
+  - "small": the distilled model from GulfMix_Distill.ipynb (sentiment_small.npz, a few MB). For 512 MB servers
+    like Render's free plan. If it hasn't been uploaded yet, the keyword model runs instead (never the full one,
+    which would crash a small server).
 """
 import json
 import os
@@ -82,9 +88,48 @@ class OnnxModel:
         return out
 
 
+class SmallModel:
+    """The distilled student: hashed character n-grams + logistic regression, trained to copy the transformer."""
+    def __init__(self, path: str, source: str):
+        from .topic_model import TopicModel
+        self.m = TopicModel(path)
+        self.order = [self.m.classes.index(l) for l in DEFAULT_LABELS]
+        self.name = f"{source} (distilled)"
+        self.info = self.m.info
+
+    def predict(self, texts, batch_size=64):
+        return [[float(p[i]) for i in self.order] for p in self.m.predict_proba([normalise(t) for t in texts])]
+
+
+def _small_path(model_id: str):
+    local = [os.getenv("SENTIMENT_SMALL_PATH", ""), os.path.join(os.path.dirname(__file__), "..", "sentiment_small.npz")]
+    for p in local:
+        if p and os.path.exists(p):
+            return p, "local file"
+    if model_id and not os.path.isdir(model_id):
+        try:
+            from huggingface_hub import hf_hub_download
+            return hf_hub_download(model_id, "sentiment_small.npz", token=os.getenv("HF_TOKEN") or None), model_id
+        except Exception as e:
+            print("No distilled sentiment model on Hugging Face yet:", type(e).__name__)
+    elif model_id and os.path.exists(os.path.join(model_id, "sentiment_small.npz")):
+        return os.path.join(model_id, "sentiment_small.npz"), model_id
+    return None, None
+
+
 def load_model():
     global LABELS
     model_id = os.getenv("MODEL_ID", "").strip()
+    mode = os.getenv("SENTIMENT_MODEL", "").strip().lower() or "full"
+    if mode == "small":
+        path, source = _small_path(model_id)
+        if path:
+            m = SmallModel(path, source)
+            print("Sentiment: distilled model", m.info)
+            LABELS = DEFAULT_LABELS
+            return m, False
+        print("SENTIMENT_MODEL=small but no sentiment_small.npz found -> keyword model (run GulfMix_Distill.ipynb)")
+        return DemoModel(), True
     if not model_id:
         print("MODEL_ID not set -> DEMO mode (keyword model)")
         return DemoModel(), True

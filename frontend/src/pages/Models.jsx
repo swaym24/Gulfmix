@@ -21,7 +21,9 @@ export default function Models({ health, company }) {
       name: "Sentiment", kind: "Fine-tuned transformer (XLM-RoBERTa), exported to ONNX",
       job: "Reads each review in English, Arabic, Arabizi or a mix and says negative, neutral or positive.",
       checked: "Trained in GulfMix.ipynb on Gulf reviews plus public Arabic, Arabizi and English sets; tested on human-written Gulf reviews it never saw.",
-      here: health?.demo_mode ? status(false, "Running the small demo model: set MODEL_ID to use the trained one.") : status(true, `Running ${health?.model || "the trained model"}.`),
+      here: health?.demo_mode ? status(false, "Running keyword rules for now: set MODEL_ID (and, on a 512 MB server, upload the distilled model from GulfMix_Distill.ipynb).")
+        : health?.model_info?.gulf_seed_f1 ? status(true, `Distilled version of the transformer (fits a small server): macro-F1 ${health.model_info.gulf_seed_f1} on human-written Gulf reviews, vs ${health.model_info.teacher_gulf_seed_f1} for the full transformer; agrees with it on ${health.model_info.agreement} of unseen reviews.`)
+        : status(true, `Running ${health?.model || "the trained model"}.`),
     },
     {
       name: "Review topics", kind: "TF-IDF on character n-grams + logistic regression",

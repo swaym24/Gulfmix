@@ -83,7 +83,7 @@ class TopicModel:
         self.coef = z["coef"].astype(np.float32)          # (classes, N_FEATURES)
         self.intercept = z["intercept"].astype(np.float32)
         self.classes = [str(c) for c in z["classes"]]
-        self.info = {k: str(z[k]) for k in ("trained_on", "macro_f1", "human_accuracy", "keyword_human_accuracy") if k in z.files}
+        self.info = {k: str(z[k]) for k in z.files if k not in ("idf", "coef", "intercept", "classes")}
 
     def beats_keywords(self) -> bool:
         """Only replace the keyword rules if the notebook showed it's better on human-written reviews."""

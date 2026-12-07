@@ -1,0 +1,30 @@
+# Wakes the GulfMix server every morning and runs the daily jobs:
+#  - an email alert when a day's sales were unusual
+#  - the weekly report email (on Mondays)
+#  - the newest Google reviews for linked branches (once a week)
+# Free: GitHub runs this for you. Needs two repository secrets (Settings > Secrets and variables > Actions):
+#   GULFMIX_API_URL     e.g. https://gulfmix-api.onrender.com
+#   GULFMIX_TASKS_TOKEN the TASKS_TOKEN value from Render (gulfmix-api > Environment)
+name: GulfMix daily emails
+on:
+  schedule:
+    - cron: "15 3 * * *"      # 07:15 in Dubai every day (GitHub uses UTC)
+  workflow_dispatch: {}       # lets you press "Run workflow" to test it
+jobs:
+  daily:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Wake the server and run the daily jobs
+        env:
+          API_URL: ${{ secrets.GULFMIX_API_URL }}
+          TOKEN: ${{ secrets.GULFMIX_TASKS_TOKEN }}
+        run: |
+          if [ -z "$API_URL" ] || [ -z "$TOKEN" ]; then
+            echo "Add the GULFMIX_API_URL and GULFMIX_TASKS_TOKEN secrets first."; exit 1
+          fi
+          for i in $(seq 1 12); do
+            if curl -sf "$API_URL/health" > /dev/null; then echo "Server is awake"; break; fi
+            echo "Waiting for the server to wake up..."; sleep 15
+          done
+          curl -sf -X POST "$API_URL/tasks/daily" -H "X-Tasks-Token: $TOKEN" --max-time 600

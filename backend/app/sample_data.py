@@ -92,3 +92,33 @@ def build(end: date = None, seed: int = 7):
                 reviews[b].append((rng.choice(REVIEWS[(topic, sentiment)]), d, topic))
         d += timedelta(days=1)
     return sales, reviews
+
+
+MENU = {"Karak chai": (0.30, 6), "Chai latte": (0.14, 16), "Cheese paratha": (0.13, 12), "Zaatar manakish": (0.10, 14),
+        "Chicken burger": (0.12, 32), "Saffron cake": (0.08, 22), "Mint lemonade": (0.07, 18), "Shakshuka": (0.06, 34)}
+
+
+def products(sales_rows: list, seed: int = 7) -> list:
+    """Splits the sample's daily sales into menu items, with two stories to find: mint lemonade takes off in the last
+    5 weeks, and the burger drops at Dubai Marina (it lines up with the service complaints there)."""
+    rng = random.Random(seed)
+    last = max(r["day"] for r in sales_rows)
+    daily = {}
+    for r in sales_rows:
+        daily[(r["day"], r["branch"])] = daily.get((r["day"], r["branch"]), 0.0) + r["amount"]
+    out = []
+    for (d, b), total in daily.items():
+        recent = (last - d).days < 35
+        w = {}
+        for item, (share, _) in MENU.items():
+            m = share * rng.uniform(0.85, 1.15)
+            if item == "Mint lemonade" and recent:
+                m *= 1.9
+            if item == "Chicken burger" and recent and b == "Dubai Marina":
+                m *= 0.55
+            w[item] = m
+        s = sum(w.values())
+        for item, m in w.items():
+            amount = total * m / s
+            out.append({"day": d, "branch": b, "product": item, "amount": round(amount, 2), "quantity": round(amount / MENU[item][1])})
+    return out

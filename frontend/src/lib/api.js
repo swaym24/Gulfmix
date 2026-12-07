@@ -100,6 +100,19 @@ export const api = {
   salesClear: () => request("/sales", { method: "DELETE", headers: keyHeader() }),
   salesExplain: (currency = "AED") => request("/ai/sales-explain", json({ currency })),
   demo: () => request("/demo", { method: "POST" }),
+  linkGoogle: (branch, name, address) => request("/reviews/link", json({ branch, name, address })),
+  refreshReviews: () => request("/reviews/refresh", { method: "POST", headers: keyHeader() }),
+  testEmail: () => request("/notifications/test", { method: "POST", headers: keyHeader() }),
+  exportExcel: async (currency = "AED") => {
+    let res;
+    try { res = await fetch(`${API_URL}/export/sales.xlsx?currency=${currency}`, { headers: keyHeader() }); }
+    catch { throw new Error(`Can't reach the API at ${API_URL}. Is the backend running?`); }
+    if (!res.ok) throw new Error((await res.json().catch(() => ({}))).detail || `Export failed (${res.status})`);
+    const name = (res.headers.get("content-disposition") || "").match(/filename="(.+)"/)?.[1] || "GulfMix sales.xlsx";
+    const url = URL.createObjectURL(await res.blob());
+    Object.assign(document.createElement("a"), { href: url, download: name }).click();
+    URL.revokeObjectURL(url);
+  },
   salesML: (currency = "AED") => request(`/sales/ml?currency=${currency}`, { headers: keyHeader() }),
   // appointments
   bookingsDashboard: (currency = "AED") => request(`/bookings/dashboard?currency=${currency}`, { headers: keyHeader() }),

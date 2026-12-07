@@ -74,3 +74,12 @@ h1, h2, h3, .font-display { font-family: var(--font-display); letter-spacing: 0.
   border-radius: 6px;
   scroll-margin-top: 90px;
 }
+
+/* Weekly report "Download PDF": the browser's print dialog, saved as PDF. Only the report is printed. */
+@media print {
+  header, footer, aside, .no-print, button { display: none !important; }
+  html, body, #root { background: #fff !important; color: #111 !important; }
+  * { color: #111 !important; border-color: #ccc !important; box-shadow: none !important; }
+  section, li, tr { break-inside: avoid; }
+  @page { margin: 14mm; }
+}

@@ -22,6 +22,8 @@ ALIASES = {
     "amount": ("sales", "revenue", "net_sales", "total", "amount", "total_sales", "gross_sales", "sales_aed",
                "net_total", "total_price", "value"),
     "orders": ("orders", "transactions", "order_count", "count", "tickets", "covers", "checks", "receipts"),
+    "product": ("product", "item", "item_name", "product_name", "menu_item", "dish", "sku_name", "service", "service_name"),
+    "quantity": ("quantity", "qty", "units", "items_sold", "quantity_sold", "units_sold"),
 }
 
 
@@ -54,6 +56,7 @@ def parse_sales_csv(raw: str, parse_day) -> dict:
                          "Name them 'date' and 'sales' (branch, orders and channel are optional).")
 
     totals = defaultdict(lambda: [0.0, 0, 0])          # (day, branch, channel) -> [amount, orders from column, rows]
+    products = []                                     # when the file has an item column: sales by product too
     skipped = 0
     for r in rows[1:]:
         get = lambda f: r[col[f]].strip() if col[f] is not None and col[f] < len(r) else ""
@@ -66,12 +69,18 @@ def parse_sales_csv(raw: str, parse_day) -> dict:
         t[2] += 1
         if col["orders"] is not None:
             t[1] += int(_money(get("orders")) or 0)
+        if col["product"] is not None and get("product"):
+            q = _money(get("quantity")) if col["quantity"] is not None else None
+            products.append({"day": day, "branch": get("branch"), "product": get("product"), "amount": amount, "quantity": q})
     if not totals:
         raise ValueError("No rows had both a readable date and a sales amount.")
     order_list = col["orders"] is None and (len(rows) - 1 - skipped) > len(totals)   # one row per order: count them
     out = [{"day": k[0], "branch": k[1], "channel": k[2], "amount": round(v[0], 2),
             "orders": v[1] if col["orders"] is not None else (v[2] if order_list else None)} for k, v in totals.items()]
-    return {"rows": out, "skipped": skipped, "columns": {f: (rows[0][i] if i is not None else None) for f, i in col.items()}}
+    if products and col["orders"] is None:
+        out = [{**o, "orders": None} for o in out]     # item rows aren't orders: don't count them as orders
+    return {"rows": out, "products": products, "skipped": skipped,
+            "columns": {f: (rows[0][i] if i is not None else None) for f, i in col.items()}}
 
 
 def _channel(v: str) -> str:
@@ -231,6 +240,12 @@ def _forecast(y: list, weeks: list) -> dict:
     if capped:
         beta[1] = math.copysign(limit, beta[1])
         cov[1, 1] = max(cov[1, 1], (limit / 1.28) ** 2)
+    # Start the forecast from where sales are now (the last 4 weeks), not from where the trend line through all the
+    # history says they should be: after a seasonal dip or a jump, the line can sit 10-20% away from today's level.
+    # Found in a holdout test (upload history, hide the next 13 weeks, compare).
+    k = min(4, n)
+    recent = float(np.mean(ly[-k:])) - beta[1] * (n - 1 - (k - 1) / 2)
+    beta[0] = ANCHOR * recent + (1 - ANCHOR) * beta[0]
     h = np.arange(1, 105, dtype=float)
     damped = (n - 1) + np.cumsum(0.98 ** h)
     Xf = np.column_stack([np.ones_like(h), damped])
@@ -258,8 +273,17 @@ def _with_ml(fc: dict, sales: list, reviews: list, complete: list) -> dict:
         from . import forecast_ml
         # without a year-on-year comparison, the trend can't fully tell growth from seasons (Dubai's summer dip looks
         # like decline), so the ML part uses half of it, capped at +/-10% a year, and its calendar features do the rest
-        g = fc["growth_per_year"] if fc.get("method") == "year_on_year" else max(-10.0, min(10.0, fc["growth_per_year"] / 2))
-        ml = forecast_ml.forecast(sales, reviews, g, complete[-1])
+        def ml_growth(f):
+            return f["growth_per_year"] if f.get("method") == "year_on_year" else max(-10.0, min(10.0, f["growth_per_year"] / 2))
+        g = ml_growth(fc)
+        # the 8-week test must not see those 8 weeks, not even through the growth rate: work it out again without them
+        weekly = defaultdict(float)
+        for r in sales:
+            weekly[r["day"] - timedelta(days=r["day"].weekday())] += r["amount"]
+        before = [w for w in complete if w <= complete[-1] - timedelta(weeks=forecast_ml.TEST_WEEKS)]
+        fc_before = _forecast([weekly[w] for w in before], before) if len(before) >= 8 else {}
+        g_test = ml_growth(fc_before) if fc_before.get("available") else g
+        ml = forecast_ml.forecast(sales, reviews, g, complete[-1], growth_for_test=g_test)
     except Exception as e:                     # never let the ML step break the dashboard
         print("ML forecast skipped:", e)
         return fc
@@ -267,7 +291,9 @@ def _with_ml(fc: dict, sales: list, reviews: list, complete: list) -> dict:
         return {**fc, "ml": {"used": False, "reason": "needs about 4 months of daily sales"}}
     acc = ml.get("accuracy")
     info = {"accuracy": acc, "drivers": ml["drivers"], "days_used": ml["days_used"]}
-    if not acc or acc["ml_error"] >= acc["simple_error"]:
+    # under a year the ML has seen each season once at most: ask it to win clearly (by 10%), not by luck on 8 weeks
+    margin = 1.0 if fc.get("method") == "year_on_year" else 0.9
+    if not acc or acc["ml_error"] >= acc["simple_error"] * margin:
         return {**fc, "ml": {"used": False, **info, "reason": "the simple method was as accurate on your recent weeks"}}
 
     def scaled(stat, value):
@@ -290,6 +316,7 @@ def _with_ml(fc: dict, sales: list, reviews: list, complete: list) -> dict:
 # ---------- insights in plain words ----------
 
 DAMP = 0.3
+ANCHOR = 0.5          # halfway between the trend line and the last 4 weeks: best in the four-season holdout test
 
 
 def pace(y: list, weeks: list) -> dict:
@@ -587,3 +614,78 @@ def weekly_report(sales: list, week: Optional[date] = None) -> dict:
         "year_to_date": round(ytd, 2), "year_to_date_vs_last_year": _round(_pct(ytd, ytd_ly)) if ytd_ly else None,
         "recent_weeks": [{"week": w.isoformat(), "amount": round(total(w), 2)} for w in last4],
     }
+
+
+# ---------- monthly targets ----------
+
+def target_progress(sales: list, targets: dict, today: Optional[date] = None) -> list:
+    """For this month's targets (whole company and per branch): sales so far, where the month is heading, and what's
+    needed per remaining day. "Heading for" = sales so far + each remaining day at the average of the same weekday
+    over the last 4 weeks (weekends and weekdays differ a lot in Dubai)."""
+    if not sales or not targets:
+        return []
+    last = max(s["day"] for s in sales)
+    today = today or last
+    month = date(last.year, last.month, 1)
+    key = month.strftime("%Y-%m")
+    nxt = date(month.year + month.month // 12, month.month % 12 + 1, 1)
+    out = []
+    for name in [""] + sorted({s["branch"] for s in sales if s["branch"]}):
+        t = targets.get(key if not name else f"{key}|{name}")
+        if not t:
+            continue
+        rows = [s for s in sales if (not name or s["branch"] == name)]
+        daily = defaultdict(float)
+        for s in rows:
+            daily[s["day"]] += s["amount"]
+        mtd = sum(v for d, v in daily.items() if month <= d <= last)
+        remaining = [month + timedelta(days=k) for k in range((nxt - month).days) if month + timedelta(days=k) > last]
+        def typical(d):
+            same = [daily[x] for x in (d - timedelta(days=7 * k) for k in range(1, 9)) if x in daily and x <= last][:4]
+            if not same:
+                same = [v for x, v in daily.items() if (last - x).days < 28]
+            return float(np.mean(same)) if same else 0.0
+        heading = mtd + sum(typical(d) for d in remaining)
+        out.append({"branch": name, "month": key, "target": round(float(t), 2), "so_far": round(mtd, 2),
+                    "heading_for": round(heading, 2), "on_track": heading >= t,
+                    "gap": round(heading - t, 2), "days_left": len(remaining),
+                    "needed_per_day": round(max(0.0, t - mtd) / len(remaining), 2) if remaining else None,
+                    "share_done": round(mtd / t * 100, 1)})
+    return out
+
+
+# ---------- sales by product ----------
+
+def products_report(rows: list, weeks: int = 4) -> dict:
+    """Best sellers, what's rising and falling (last `weeks` weeks vs the weeks before), and the few products that make
+    most of the money (Pareto / ABC)."""
+    if not rows:
+        return {"has_products": False}
+    last = max(r["day"] for r in rows)
+    cut, prev_cut = last - timedelta(days=7 * weeks), last - timedelta(days=14 * weeks)
+    now, before, qty = defaultdict(float), defaultdict(float), defaultdict(float)
+    for r in rows:
+        if r["day"] > cut:
+            now[r["product"]] += r["amount"]
+            if r.get("quantity"):
+                qty[r["product"]] += r["quantity"]
+        elif r["day"] > prev_cut:
+            before[r["product"]] += r["amount"]
+    total = sum(now.values()) or 1.0
+    ranked = sorted(now.items(), key=lambda kv: -kv[1])
+    cum, items = 0.0, []
+    for p, v in ranked:
+        cum += v
+        items.append({"product": p, "amount": round(v, 2), "share": round(v / total * 100, 1),
+                      "quantity": round(qty[p], 1) if p in qty else None,
+                      "change": _round(_pct(v, before.get(p))) if before.get(p) else None,
+                      "group": "A" if cum / total <= 0.8 or not items else ("B" if cum / total <= 0.95 else "C")})
+    moved = [i for i in items if i["change"] is not None and (now[i["product"]] + before[i["product"]]) / total > 0.01]
+    a_count = sum(i["group"] == "A" for i in items)
+    return {"has_products": True, "weeks": weeks, "period_end": last.isoformat(), "products": len(items),
+            "top": items[:15], "rising": sorted([m for m in moved if m["change"] > 10], key=lambda m: -m["change"])[:5],
+            "falling": sorted([m for m in moved if m["change"] < -10], key=lambda m: m["change"])[:5],
+            "a_products": a_count,
+            "pareto": f"{a_count} of {len(items)} products make 80% of sales" if items else "",
+            "new": [p for p in now if p not in before and before][:5],
+            "stopped": [p for p in before if p not in now][:5]}

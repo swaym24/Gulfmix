@@ -38,17 +38,11 @@ def _send_brevo(to: str, subject: str, text: str, html: str):
         raise RuntimeError(f"Brevo answered {r.status_code}: {r.text[:200]}")
 
 
-def send_code(to: str, code: str) -> bool:
-    """True if the email was sent, False if SMTP isn't set up (the code is printed for local testing)."""
+def send(to: str, subject: str, text: str, html: str) -> bool:
+    """Any email. True if sent, False if no email service is set up (then it's printed for local testing)."""
     if not enabled():
-        print(f"\n*** GulfMix sign-in code for {to}: {code} (email isn't set up, so it's printed here) ***\n", flush=True)
+        print(f"\n*** Email to {to} (email isn't set up, so it's printed here) ***\nSubject: {subject}\n{text}\n", flush=True)
         return False
-    subject = f"{code} is your GulfMix code"
-    text = f"Your GulfMix sign-in code is {code}\n\nIt works for 10 minutes. If you didn't ask for it, ignore this email."
-    html = f"""<div style="font-family:Arial,sans-serif;font-size:16px;color:#26403a">
-        <p>Your GulfMix sign-in code is</p>
-        <p style="font-size:32px;font-weight:bold;letter-spacing:6px">{code}</p>
-        <p>It works for 10 minutes. If you didn't ask for it, ignore this email.</p></div>"""
     if _brevo():
         _send_brevo(to, subject, text, html)
         return True
@@ -56,12 +50,8 @@ def send_code(to: str, code: str) -> bool:
     msg["Subject"] = subject
     msg["From"] = os.getenv("SMTP_FROM") or os.environ["SMTP_USER"]
     msg["To"] = to
-    msg.set_content(f"Your GulfMix sign-in code is {code}\n\nIt works for 10 minutes. If you didn't ask for it, ignore this email.")
-    msg.add_alternative(
-        f"""<div style="font-family:Arial,sans-serif;font-size:16px;color:#26403a">
-        <p>Your GulfMix sign-in code is</p>
-        <p style="font-size:32px;font-weight:bold;letter-spacing:6px">{code}</p>
-        <p>It works for 10 minutes. If you didn't ask for it, ignore this email.</p></div>""", subtype="html")
+    msg.set_content(text)
+    msg.add_alternative(html, subtype="html")
     port = int(os.getenv("SMTP_PORT", "587"))
     ctx = ssl.create_default_context()
     if port == 465:
@@ -71,6 +61,19 @@ def send_code(to: str, code: str) -> bool:
         with smtplib.SMTP(os.environ["SMTP_HOST"], port, timeout=20) as s:
             s.starttls(context=ctx); s.login(os.environ["SMTP_USER"], os.environ["SMTP_PASSWORD"]); s.send_message(msg)
     return True
+
+
+def send_code(to: str, code: str) -> bool:
+    """True if the email was sent, False if email isn't set up (the code is printed for local testing)."""
+    if not enabled():
+        print(f"\n*** GulfMix sign-in code for {to}: {code} (email isn't set up, so it's printed here) ***\n", flush=True)
+        return False
+    text = f"Your GulfMix sign-in code is {code}\n\nIt works for 10 minutes. If you didn't ask for it, ignore this email."
+    html = f"""<div style="font-family:Arial,sans-serif;font-size:16px;color:#26403a">
+        <p>Your GulfMix sign-in code is</p>
+        <p style="font-size:32px;font-weight:bold;letter-spacing:6px">{code}</p>
+        <p>It works for 10 minutes. If you didn't ask for it, ignore this email.</p></div>"""
+    return send(to, f"{code} is your GulfMix code", text, html)
 
 
 def explain(err: Exception) -> str:

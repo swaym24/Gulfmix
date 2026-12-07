@@ -13,6 +13,12 @@ services:
     envVars:
       - key: PYTHON_VERSION
         value: 3.11.9
+      - key: TASKS_TOKEN          # lets the daily GitHub schedule send the emails; Render makes a random one
+        generateValue: true
+      - key: SENTIMENT_MODEL      # the free plan has 512 MB: use the distilled model (GulfMix_Distill.ipynb)
+        value: small
+      - key: MALLOC_ARENA_MAX     # fewer memory arenas: keeps the server under the free plan's 512 MB
+        value: "2"
       - key: LLM_MODEL
         value: openai/gpt-oss-120b
       - key: FRONTEND_ORIGIN

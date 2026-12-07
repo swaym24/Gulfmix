@@ -9,6 +9,7 @@ export default function MLInsights({ currency, money, compact }) {
   const [data, setData] = useState(null);
   const [error, setError] = useState("");
   const [cuts, setCuts] = useState({});
+  const [showAll, setShowAll] = useState(false);
 
   useEffect(() => {
     setData(null); setError("");
@@ -101,9 +102,9 @@ export default function MLInsights({ currency, money, compact }) {
               GulfMix's model predicts every day from its weekday, payday, holidays, season and last year, using only other days. A normal day lands within
               about {un.typical_error}% of the prediction. These days were far off ({un.rule}).
             </p>
-            {un.recent.length ? (
+            {(showAll ? un.all : un.recent).length ? (
               <ul className="mt-5 divide-y divide-line border-y border-line">
-                {un.recent.map((x) => (
+                {(showAll ? un.all : un.recent).map((x) => (
                   <li key={x.day} className="grid gap-1 py-3 sm:grid-cols-[200px_minmax(0,1fr)_auto] sm:items-baseline sm:gap-6">
                     <span className="text-[15px] font-medium">{fmtDay(x.day)}</span>
                     <span className="text-[15px]">
@@ -115,6 +116,12 @@ export default function MLInsights({ currency, money, compact }) {
                 ))}
               </ul>
             ) : <p className="mt-4 text-[15px]">No unusual days in the last {un.recent_days} days.</p>}
+            {(un.all || []).length > un.recent.length && (
+              <button onClick={() => setShowAll(!showAll)} aria-expanded={showAll}
+                className="mt-3 text-[15px] underline underline-offset-4 hover:text-sea">
+                {showAll ? `Show only the last ${un.recent_days} days` : `Show all ${un.all.length} unusual days`}
+              </button>
+            )}
             <p className="mt-2 text-[13px] text-ink-soft">
               {un.unusual_total} unexplained unusual day{un.unusual_total === 1 ? "" : "s"} in {un.days_checked} days checked{un.explained_total ? `, plus ${un.explained_total} on holidays like Eid` : ""}.
               A big catering order, a closed kitchen or a delivery-app outage usually shows up here.

@@ -14,6 +14,8 @@ export const TOUR = [
     text: "A machine-learning model gives every upcoming booking a chance of not turning up, with the reason (missed before, booked weeks ahead). Call or ask for a deposit from the high-risk ones. Open \"How good is this model?\" to see it tested." },
   { tab: "insights", view: "sales", title: "Insights: your sales",
     text: "Sales next to reviews. The top row has the last 12 months and the forecast for the next two years, made by a LightGBM model that knows Ramadan, Eid, UAE holidays and paydays." },
+  { tab: "insights", view: "sales", anchor: "targets-title", title: "Monthly targets",
+    text: "Set a sales target for the month, for the whole company or one branch. The bar shows sales so far and where the month is heading, and how much a day you need from here." },
   { tab: "insights", view: "sales", anchor: "pace-title", title: "If sales keep this pace",
     text: "A quick \"what if nothing changes\" view: where sales get to in 1, 3, 6 and 12 months at the current growth. It works from just 3 weeks of uploaded sales." },
   { tab: "insights", view: "sales", anchor: "chart-title", title: "Sales and complaints",
@@ -22,6 +24,8 @@ export const TOUR = [
     text: "A regression estimates how much sales drop when complaints about one topic rise, and what that costs a year. Move the sliders to see what fixing it could be worth." },
   { tab: "insights", view: "sales", anchor: "unusual-title", title: "Unusual days",
     text: "Anomaly detection: days when sales were far from what the model expected, with what else happened (a big order at JLT, complaints at Marina)." },
+  { tab: "insights", view: "sales", anchor: "products-title", title: "Products",
+    text: "If your till export has an item column, you see which products bring in most of the money and which are rising or falling. In the demo, mint lemonade is taking off and the burger is dropping at Dubai Marina." },
   { tab: "insights", view: "sales", anchor: "branches-title", title: "Where to act first",
     text: "Each branch against last year and against the other branches. Falling sales plus rising complaints come first." },
   { tab: "insights", view: "competitors", title: "Insights: competitors",
@@ -29,7 +33,7 @@ export const TOUR = [
   { tab: "insights", view: "models", title: "Insights: models",
     text: "Every model behind the numbers: what it does, how it was tested, and how it's doing on this company's data." },
   { tab: null, title: "That's the tour",
-    text: "Search a place at the top right (try \"barsha\" or \"Chai Spot\"), or sign in to set up your own company. Your own sales and reviews replace the demo data." },
+    text: "Once you sign in you can download everything as Excel or the weekly report as a PDF, and get the weekly report and alerts by email (Account page). Search a place at the top right (try \"barsha\" or \"Chai Spot\"), or sign in to set up your own company. Your own sales and reviews replace the demo data." },
 ];
 
 /** The guided demo: a small card in the corner that moves you through the site one stop at a time. */

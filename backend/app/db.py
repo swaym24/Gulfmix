@@ -10,6 +10,8 @@ Only someone with that key can read or delete that business's saved reviews.
 """
 from typing import Optional
 import os
+import re
+from collections import defaultdict
 import secrets
 from datetime import datetime, timedelta, timezone
 
@@ -30,6 +32,12 @@ workspaces = Table(
     Column("review_sources", Text, nullable=False, default="[]"),    # JSON list, e.g. ["google", "upload"]
     Column("setup_done", Integer, nullable=False, default=0),
     Column("bookings", Integer, nullable=False, default=0),          # 1 = takes appointments or bookings
+    Column("notify_weekly", Integer, nullable=False, default=1),     # email the weekly report every Monday
+    Column("notify_alerts", Integer, nullable=False, default=1),     # email when a day's sales are unusual
+    Column("last_weekly_sent", String(10), nullable=False, default=""),
+    Column("last_alert_day", String(10), nullable=False, default=""),
+    Column("last_reviews_refresh", String(10), nullable=False, default=""),
+    Column("targets", Text, nullable=False, default="{}"),           # {"2026-12": 550000, "2026-12|JLT": 300000}
 )
 users = Table(
     "users", meta,
@@ -109,6 +117,17 @@ sales = Table(
     Column("source", String(40), nullable=False, default="upload"),
     UniqueConstraint("workspace_id", "day", "branch", "channel", name="uq_sales_day"),
 )
+product_sales = Table(
+    "product_sales", meta,
+    Column("id", Integer, primary_key=True),
+    Column("workspace_id", Integer, ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False, index=True),
+    Column("day", Date, nullable=False),
+    Column("branch", String(120), nullable=False, default=""),
+    Column("product", String(120), nullable=False),
+    Column("quantity", Float, nullable=True),
+    Column("amount", Float, nullable=False),
+    UniqueConstraint("workspace_id", "day", "branch", "product", name="uq_product_day"),
+)
 bookings = Table(
     "bookings", meta,
     Column("id", Integer, primary_key=True),
@@ -186,7 +205,10 @@ def init():
     wcols = {c["name"] for c in inspect(engine).get_columns("workspaces")}
     adds = {"business_type": "VARCHAR(40) NOT NULL DEFAULT ''", "currency": "VARCHAR(3) NOT NULL DEFAULT 'AED'",
             "branches": "TEXT NOT NULL DEFAULT '[]'", "review_sources": "TEXT NOT NULL DEFAULT '[]'",
-            "setup_done": "INTEGER NOT NULL DEFAULT 0", "bookings": "INTEGER NOT NULL DEFAULT 0"}
+            "setup_done": "INTEGER NOT NULL DEFAULT 0", "bookings": "INTEGER NOT NULL DEFAULT 0",
+            "notify_weekly": "INTEGER NOT NULL DEFAULT 1", "notify_alerts": "INTEGER NOT NULL DEFAULT 1",
+            "last_weekly_sent": "VARCHAR(10) NOT NULL DEFAULT ''", "last_alert_day": "VARCHAR(10) NOT NULL DEFAULT ''",
+            "last_reviews_refresh": "VARCHAR(10) NOT NULL DEFAULT ''", "targets": "TEXT NOT NULL DEFAULT '{}'"}
     with engine.begin() as c:
         for col, ddl in adds.items():
             if col not in wcols:
@@ -390,6 +412,7 @@ def sales_rows(ws_id: int) -> list:
 
 def clear_sales(ws_id: int) -> int:
     with engine.begin() as c:
+        c.execute(delete(product_sales).where(product_sales.c.workspace_id == ws_id))
         return c.execute(delete(sales).where(sales.c.workspace_id == ws_id)).rowcount
 
 
@@ -516,7 +539,8 @@ def company(ws: dict) -> dict:
     return {"name": ws.get("business", ""), "business_type": ws.get("business_type") or "",
             "currency": ws.get("currency") or "AED", "branches": _json.loads(ws.get("branches") or "[]"),
             "review_sources": _json.loads(ws.get("review_sources") or "[]"), "setup_done": bool(ws.get("setup_done")),
-            "bookings": bool(ws.get("bookings"))}
+            "bookings": bool(ws.get("bookings")), "notify_weekly": bool(ws.get("notify_weekly", 1)),
+            "notify_alerts": bool(ws.get("notify_alerts", 1)), "targets": _json.loads(ws.get("targets") or "{}")}
 
 
 def update_company(ws_id: int, **fields):
@@ -529,8 +553,19 @@ def update_company(ws_id: int, **fields):
     if "currency" in fields:
         vals["currency"] = str(fields["currency"]).upper()[:3]
     if "branches" in fields:
-        clean = [{"name": str(b.get("name", "")).strip()[:120], "area": str(b.get("area", "")).strip()[:200]}
-                 for b in fields["branches"] if str(b.get("name", "")).strip()][:50]
+        def one(b):
+            out = {"name": str(b.get("name", "")).strip()[:120], "area": str(b.get("area", "")).strip()[:200]}
+            place = b.get("place") or {}
+            if place.get("name"):                      # the branch's Google listing, for fetching its reviews
+                out["place"] = {"name": str(place["name"])[:160], "address": str(place.get("address", ""))[:240]}
+            return out
+        with engine.connect() as c:
+            old = c.execute(select(workspaces.c.branches).where(workspaces.c.id == ws_id)).scalar() or "[]"
+        linked = {b["name"]: b["place"] for b in _json.loads(old) if b.get("place")}
+        clean = [one(b) for b in fields["branches"] if str(b.get("name", "")).strip()][:50]
+        for b in clean:                                # saving branches again keeps their Google links
+            if "place" not in b and b["name"] in linked:
+                b["place"] = linked[b["name"]]
         vals["branches"] = _json.dumps(clean)
     if "review_sources" in fields:
         vals["review_sources"] = _json.dumps([str(x)[:30] for x in fields["review_sources"]][:10])
@@ -538,9 +573,69 @@ def update_company(ws_id: int, **fields):
         vals["setup_done"] = int(bool(fields["setup_done"]))
     if "bookings" in fields:
         vals["bookings"] = int(bool(fields["bookings"]))
+    for f in ("notify_weekly", "notify_alerts"):
+        if f in fields:
+            vals[f] = int(bool(fields[f]))
+    for f in ("last_weekly_sent", "last_alert_day", "last_reviews_refresh"):
+        if f in fields:
+            vals[f] = str(fields[f])[:10]
+    if "targets" in fields:
+        t = {}
+        for k, v in (fields["targets"] or {}).items():
+            try:
+                if re.match(r"^\d{4}-\d{2}(\|.{1,120})?$", str(k)) and float(v) > 0:
+                    t[str(k)] = round(float(v), 2)
+            except (TypeError, ValueError):
+                continue
+        vals["targets"] = _json.dumps(dict(list(t.items())[-120:]))
     if vals:
         with engine.begin() as c:
             c.execute(workspaces.update().where(workspaces.c.id == ws_id).values(**vals))
+
+
+def all_companies() -> list:
+    """Every set-up company with its people's emails, for the scheduled emails."""
+    with engine.connect() as c:
+        rows = c.execute(select(workspaces).where(workspaces.c.setup_done == 1)).mappings().all()
+        people = c.execute(select(members.c.workspace_id, users.c.email)
+                           .select_from(members.join(users, members.c.user_id == users.c.id))).all()
+    emails = defaultdict(list)
+    for ws_id, email in people:
+        emails[ws_id].append(email)
+    return [{**dict(r), "emails": emails.get(r["id"], [])} for r in rows]
+
+
+def upsert_products(ws_id: int, rows: list) -> int:
+    """Sales by product: one row per day, branch and product (the same day uploaded again replaces it)."""
+    if not rows:
+        return 0
+    from sqlalchemy import tuple_
+    agg = defaultdict(lambda: [0.0, 0.0, False])
+    for r in rows:
+        k = (r["day"], (r.get("branch") or "")[:120], str(r["product"]).strip()[:120])
+        agg[k][0] += float(r["amount"])
+        if r.get("quantity") is not None:
+            agg[k][1] += float(r["quantity"]); agg[k][2] = True
+    keys = list(agg)
+    with engine.begin() as c:
+        for i in range(0, len(keys), 500):
+            c.execute(delete(product_sales).where(product_sales.c.workspace_id == ws_id,
+                      tuple_(product_sales.c.day, product_sales.c.branch, product_sales.c.product).in_(keys[i:i + 500])))
+        c.execute(insert(product_sales), [{"workspace_id": ws_id, "day": d, "branch": b, "product": p, "amount": round(v[0], 2),
+                                           "quantity": v[1] if v[2] else None} for (d, b, p), v in agg.items()])
+    return len(agg)
+
+
+def product_rows(ws_id: int) -> list:
+    with engine.connect() as c:
+        rows = c.execute(select(product_sales.c.day, product_sales.c.branch, product_sales.c.product, product_sales.c.quantity,
+                                product_sales.c.amount).where(product_sales.c.workspace_id == ws_id)).all()
+    return [{"day": r[0], "branch": r[1], "product": r[2], "quantity": r[3], "amount": r[4]} for r in rows]
+
+
+def clear_products(ws_id: int):
+    with engine.begin() as c:
+        c.execute(delete(product_sales).where(product_sales.c.workspace_id == ws_id))
 
 
 def park_test_reviews(ws_id: int) -> int:
@@ -584,7 +679,7 @@ def my_reviews(ws_id: int, my_name: str = "") -> list:
         out.append({"id": r["id"], "text": r["text"], "sentiment": r["sentiment"], "confidence": r["confidence"], "style": r["style"],
                     "topic": r["topic"], "date": r["review_date"].isoformat() if r["review_date"] else None,
                     "replied": None if r["replied"] is None else bool(r["replied"]), "branch": r["branch"] or "",
-                    "source": "Google" if "(Google reviews)" in r["label"] else ("Sample" if r["label"].startswith("Sample") else r["label"])})
+                    "source": "Google" if "Google reviews" in r["label"] else ("Sample" if r["label"].startswith("Sample") else r["label"])})
     out.sort(key=lambda x: x["date"] or "", reverse=True)
     return out
 

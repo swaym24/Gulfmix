@@ -2,12 +2,13 @@ import { useEffect, useState } from "react";
 import { api, getWorkspaceKey } from "../lib/api";
 import { typeLabel } from "../lib/company";
 import { Button, CopyButton, ErrorNote } from "../components/ui";
+import EmailSettings from "../components/EmailSettings";
 import GoogleSignIn from "../components/GoogleSignIn";
 import EmailSignIn from "../components/EmailSignIn";
 
 /** Sign in, your team, company settings and the private code. */
 export default function Account({ user, role, companies, company, theme, signInReady, onSignIn, onSignedIn, onSignOut, onStartOver, onDemo, demoBusy, onSwitch,
-                                  onEditCompany, onNewCompany, onKeyChange }) {
+                                  onEditCompany, onNewCompany, onKeyChange, onCompanyChange }) {
   const [people, setPeople] = useState(null);
   const [email, setEmail] = useState("");
   const [error, setError] = useState("");
@@ -129,6 +130,8 @@ export default function Account({ user, role, companies, company, theme, signInR
           </label>
         )}
       </section>
+
+      {company?.setup_done && <EmailSettings company={company} isOwner={isOwner} onChange={onCompanyChange} />}
 
       {company && people && (
         <section aria-labelledby="team-title" className="mt-10">

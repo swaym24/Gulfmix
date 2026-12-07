@@ -2,8 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { api, ensureWorkspace, getWorkspaceKey } from "../lib/api";
 import { STYLE_LABEL } from "../lib/samples";
 import { Button, ErrorNote, SentimentBar } from "../components/ui";
+import GoogleLink from "../components/GoogleLink";
 import ImportGuide from "../components/ImportGuide";
-import InstantAnalysis from "../components/InstantAnalysis";
 import ReviewExplorer from "../components/ReviewExplorer";
 
 function downloadTemplate() {
@@ -14,13 +14,20 @@ function downloadTemplate() {
 }
 
 /** Your own company's reviews only: Google plus any other platform you upload, with replied / not replied. */
-export default function Reviews({ company, dbAvailable, autoReviews, aiEnabled, go, lookUp }) {
+export default function Reviews({ company, dbAvailable, autoReviews, aiEnabled, go, lookUp, onCompanyChange }) {
   const [data, setData] = useState(null);
   const [error, setError] = useState("");
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   const [adding, setAdding] = useState(false);
   const [fetching, setFetching] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const linked = (company?.branches || []).some((b) => b.place);
+  async function refresh() {
+    setRefreshing(true); setError(""); setNote("");
+    try { const r = await api.refreshReviews(); setNote(r.new ? `${r.new} new reviews added.` : "No new reviews since last time."); load(); }
+    catch (e) { setError(e.message); } finally { setRefreshing(false); }
+  }
   const [branch, setBranch] = useState(company?.branches?.[0]?.name || "");
   const [pasted, setPasted] = useState("");
   const [dragging, setDragging] = useState(false);
@@ -95,19 +102,22 @@ export default function Reviews({ company, dbAvailable, autoReviews, aiEnabled, 
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
-          {autoReviews && <Button onClick={() => setFetching(!fetching)} aria-expanded={fetching}>{fetching ? "Close" : "Get latest Google reviews"}</Button>}
+          {autoReviews && linked && <Button onClick={refresh} disabled={refreshing}>{refreshing ? "Checking Google…" : "Check for new reviews"}</Button>}
+          {autoReviews && <Button variant={linked ? "quiet" : "primary"} onClick={() => setFetching(!fetching)} aria-expanded={fetching}>
+            {fetching ? "Close" : linked ? "Google listings" : "Get your Google reviews"}</Button>}
           <Button variant="quiet" onClick={() => setAdding(!adding)} aria-expanded={adding}>{adding ? "Close" : "Add reviews from another app"}</Button>
         </div>
       </section>
       <ErrorNote>{error}</ErrorNote>
       {note && <p className="mt-4 text-[15px] text-sea">{note}</p>}
 
-      {fetching && (
-        <section className="mt-6 space-y-4" aria-label="Latest Google reviews">
-          {(branches.length ? branches : [{ name: "", area: "" }]).map((b) => (
-            <InstantAnalysis key={b.name || "main"} name={`${company?.name || ""} ${b.name}`.trim()} address={b.area} branch={b.name}
-              mine autoReviews={autoReviews} dbAvailable={dbAvailable} business={company?.name} aiEnabled={aiEnabled} onSaved={load} />
-          ))}
+      {(fetching || (autoReviews && !linked && data.total === 0)) && (
+        <section className="mt-6 rounded-2xl border border-line bg-card p-6" aria-label="Google listings">
+          <h2 className="text-[20px] font-semibold">Get your Google reviews</h2>
+          <p className="mb-4 mt-1 max-w-[65ch] text-[15px] text-ink-soft">
+            Find each branch on Google Maps once. Its reviews come in now, and GulfMix adds the newest ones every week by itself.
+          </p>
+          <GoogleLink company={company} autoReviews={autoReviews} onLinked={async () => { load(); try { onCompanyChange?.(await api.company()); } catch { /* ignore */ } }} />
         </section>
       )}
 

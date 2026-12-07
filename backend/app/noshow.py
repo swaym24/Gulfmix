@@ -62,7 +62,8 @@ def build(bookings: list, today: Optional[date] = None):
     today = today or date.today()
     bs = sorted(bookings, key=lambda b: b["start"])
     maps = {c: _codes(b[c] for b in bs) for c in CATEGORICAL}
-    load = Counter((b["start"].date(), b["branch"]) for b in bs if b["status"] != "cancelled")
+    # how busy the day is, counting every booking made (whether it's later cancelled isn't known in advance)
+    load = Counter((b["start"].date(), b["branch"]) for b in bs)
     hist = defaultdict(lambda: {"visits": 0, "noshows": 0, "cancels": 0, "last": None})
     has_times = any(b["start"].hour or b["start"].minute for b in bs)
     X, y, out = [], [], []

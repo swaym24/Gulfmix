@@ -117,7 +117,7 @@ def fit_predict(daily: dict, by_reviews, growth_per_year: float, future: list, q
     return {"models": models, "pred": {q: np.expm1(v) for q, v in preds.items()}, "log_pred": preds}
 
 
-def forecast(sales: list, reviews: list, growth_per_year: float, last_week_start: date) -> dict:
+def forecast(sales: list, reviews: list, growth_per_year: float, last_week_start: date, growth_for_test=None) -> dict:
     """Returns {} when there isn't enough daily data, otherwise the ML forecast with its tested accuracy."""
     daily = {d: v for d, v in _daily(sales).items() if v > 0}
     days = sorted(daily)
@@ -127,7 +127,8 @@ def forecast(sales: list, reviews: list, growth_per_year: float, last_week_start
     if np.median(gaps) > 1.5:                        # weekly or monthly totals, not daily sales
         return {}
 
-    key = hashlib.md5(repr((sorted(daily.items()), len(reviews), round(growth_per_year, 2))).encode()).hexdigest()
+    g_test = growth_per_year if growth_for_test is None else growth_for_test
+    key = hashlib.md5(repr((sorted(daily.items()), len(reviews), round(growth_per_year, 2), round(g_test, 2))).encode()).hexdigest()
     if key in _cache:
         return _cache[key]
 
@@ -139,8 +140,8 @@ def forecast(sales: list, reviews: list, growth_per_year: float, last_week_start
     test_d = [d for d in days if d > cut]
     accuracy = None
     if len(train) >= MIN_DAYS - 28 and len(test_d) >= 28:
-        ml = fit_predict(train, by_reviews, growth_per_year, test_d, quantiles=(0.5,))["pred"][0.5]
-        simple = simple_daily(train, growth_per_year, test_d)
+        ml = fit_predict(train, by_reviews, g_test, test_d, quantiles=(0.5,))["pred"][0.5]
+        simple = simple_daily(train, g_test, test_d)
         accuracy = weekly_errors(test_d, [daily[d] for d in test_d], {"ml": ml, "simple": simple})
         accuracy = {"weeks_tested": accuracy["weeks"], "ml_error": accuracy["ml"], "simple_error": accuracy["simple"]}
 
