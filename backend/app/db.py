@@ -177,7 +177,7 @@ def _url():
 URL = _url()
 IS_SQLITE = URL.startswith("sqlite")
 engine = create_engine(URL, pool_pre_ping=True, pool_recycle=300,
-                       connect_args={"check_same_thread": False} if IS_SQLITE else {})
+                       connect_args={"check_same_thread": False} if IS_SQLITE else {"connect_timeout": 10})
 if IS_SQLITE:
     from sqlalchemy import event
 
@@ -228,6 +228,30 @@ def create_workspace(business: str = "") -> dict:
     with engine.begin() as c:
         c.execute(insert(workspaces).values(key=key, business=business[:120], created_at=_now()))
     return {"key": key, "business": business}
+
+
+def delete_old_demos(hours: int = 24) -> int:
+    """Demo companies are one copy per visitor. Delete copies older than a day (nobody signs in to a demo), so the
+    free database doesn't fill up. A company with members is never touched."""
+    from datetime import timedelta
+    cutoff = _now() - timedelta(hours=hours)
+    with engine.begin() as c:
+        ids = [r[0] for r in c.execute(select(workspaces.c.id).where(
+            workspaces.c.business.like("Demo:%"), workspaces.c.created_at < cutoff,
+            ~workspaces.c.id.in_(select(members.c.workspace_id))))]
+    delete_workspaces(ids)
+    return len(ids)
+
+
+def delete_workspaces(ids: list) -> None:
+    """Remove companies and everything saved for them (only used for demo copies)."""
+    with engine.begin() as c:
+        for i in range(0, len(ids), 200):
+            chunk = ids[i:i + 200]
+            c.execute(delete(reviews).where(reviews.c.upload_id.in_(select(uploads.c.id).where(uploads.c.workspace_id.in_(chunk)))))
+            for t in (uploads, sales, product_sales, bookings, integrations, searches, invites):
+                c.execute(delete(t).where(t.c.workspace_id.in_(chunk)))
+            c.execute(delete(workspaces).where(workspaces.c.id.in_(chunk)))
 
 
 def get_workspace(key: str):

@@ -30,7 +30,7 @@ from . import places  # noqa: E402
 from . import google_reviews  # noqa: E402
 from . import fx, foodics, sales, sample_data  # noqa: E402
 from . import anomalies, bookings_io, complaint_cost, noshow, notify, sample_bookings  # noqa: E402
-from . import auth, mailer  # noqa: E402
+from . import auth, gloss, mailer  # noqa: E402
 from .text_utils import detect_style, tokens_with_script  # noqa: E402
 
 app = FastAPI(title="GulfMix Sentiment API", version="1.0")
@@ -40,16 +40,15 @@ app.add_middleware(
     allow_methods=["*"], allow_headers=["*"],
 )
 
-MODEL, DEMO = model_mod.load_model()
+MODEL = model_mod.BackgroundModel()     # loads in the background: the API answers straight away
 from . import topic_model as _tm  # noqa: E402
-_tm.get()                           # load the trained topic model (if there is one) at start, not on the first request
+__import__("threading").Thread(target=_tm.get, daemon=True).start()   # topic model: loads in the background too
 try:
     db.init()
     DB_OK = True
 except Exception as e:  # the app still analyses reviews without a database
     print("Database not available:", e)
     DB_OK = False
-LABELS = model_mod.LABELS
 MAX_BATCH = int(os.getenv("MAX_BATCH", "2000"))
 
 
@@ -86,8 +85,8 @@ class SummaryIn(BaseModel):
 
 def _result(text, probs, topic):
     best = max(range(3), key=lambda i: probs[i])
-    return {"text": text, "sentiment": LABELS[best], "confidence": round(probs[best], 3),
-            "scores": {l: round(p, 3) for l, p in zip(LABELS, probs)},
+    return {"text": text, "sentiment": model_mod.LABELS[best], "confidence": round(probs[best], 3),
+            "scores": {l: round(p, 3) for l, p in zip(model_mod.LABELS, probs)},
             "style": detect_style(text), "topic": topic}
 
 
@@ -99,7 +98,7 @@ def _topic_info():
 
 @app.get("/health")
 def health():
-    return {"status": "ok", "model": MODEL.name, "model_info": getattr(MODEL, "info", None), "demo_mode": DEMO, "ai_enabled": ai.ai_enabled(),
+    return {"status": "ok", "model": MODEL.name, "model_ready": MODEL.ready, "model_info": getattr(MODEL, "info", None), "demo_mode": MODEL.demo, "ai_enabled": ai.ai_enabled(),
             "database": db.kind() if DB_OK else None, "topic_model": _topic_info(), "auto_reviews": google_reviews.enabled(), "foodics": foodics.enabled(),
             "google_sign_in": auth.enabled(), "email_codes_sent": mailer.enabled()}
 
@@ -109,7 +108,7 @@ async def analyze(body: ReviewIn):
     text = body.text.strip()
     probs = MODEL.predict([text])[0]
     topic = (await ai.topics_for([text]))[0]
-    return {**_result(text, probs, topic), "tokens": tokens_with_script(text), "demo_mode": DEMO}
+    return {**_result(text, probs, topic), "tokens": tokens_with_script(text), "demo_mode": MODEL.demo}
 
 
 def _summarise(rows):
@@ -121,12 +120,12 @@ def _summarise(rows):
     worst = sorted([r for r in rows if r["sentiment"] == "negative"], key=lambda r: -r["confidence"])[:8]
     return {
         "total": len(rows),
-        "sentiment_counts": {l: counts.get(l, 0) for l in LABELS},
+        "sentiment_counts": {l: counts.get(l, 0) for l in model_mod.LABELS},
         "style_counts": dict(Counter(r["style"] for r in rows)),
         "by_topic": sorted(by_topic.values(), key=lambda d: -(d["negative"] + d["neutral"] + d["positive"])),
         "worst": worst,
         "rows": rows,
-        "demo_mode": DEMO,
+        "demo_mode": MODEL.demo,
     }
 
 
@@ -429,10 +428,17 @@ def ai_languages():
 
 @app.post("/ai/translate")
 async def ai_translate(body: TranslateIn):
-    try:
-        return {"translations": await ai.translate_many(body.texts[:50], body.language)}
-    except RuntimeError as e:
-        raise HTTPException(503, str(e))
+    """A full translation from the AI. Without the AI (or if it fails), English gets a rough word-by-word meaning
+    from GulfMix's own Gulf Arabizi and Arabic word list, so a manager can still see what the complaint was."""
+    texts = body.texts[:50]
+    if ai.ai_enabled():
+        try:
+            return {"translations": await ai.translate_many(texts, body.language), "rough": False}
+        except Exception as e:
+            print("Translation failed, using the word list:", e)
+    if body.language != "English":
+        raise HTTPException(503, "Translating into other languages needs the AI key in the backend settings.")
+    return {"translations": [gloss.rough_english(t)["text"] for t in texts], "rough": True}
 
 
 @app.post("/ai/topics")
@@ -535,11 +541,22 @@ def sales_clear(x_workspace_key: Optional[str] = Header(default=None)):
     return {"deleted": n}
 
 
+_sample_reads: dict = {}          # the demo reuses the same review texts: read them once per server start
+_last_demo_cleanup = [0.0]
+
+
 @app.post("/demo")
 async def start_demo():
     """A ready-made demo company (two-branch Dubai café and salon) with sample sales, reviews and appointments,
     so visitors can try every page without signing in. Each visitor gets their own copy."""
     _need_db()
+    import time as _time
+    if _time.time() - _last_demo_cleanup[0] > 3600:      # at most once an hour
+        _last_demo_cleanup[0] = _time.time()
+        try:
+            db.delete_old_demos()
+        except Exception as e:
+            print("Demo cleanup failed:", e)
     ws = db.create_workspace("Demo: Karak & Co.")
     w = db.get_workspace(ws["key"])
     db.update_company(w["id"], name="Demo: Karak & Co.", business_type="restaurant", currency="AED", bookings=True,
@@ -568,7 +585,10 @@ async def sales_sample(x_workspace_key: Optional[str] = Header(default=None)):
             db.update_company(ws["id"], targets={last.strftime("%Y-%m"): round(ly * 1.12, -3)})
     # the sample reuses a few dozen review texts: read each distinct text once (fast even with the full model on CPU)
     unique = sorted({t for items in by_branch.values() for t, _, _ in items})
-    read = dict(zip(unique, MODEL.predict(unique)))
+    todo = [t for t in unique if t not in _sample_reads]
+    if todo:
+        _sample_reads.update(zip(todo, MODEL.predict(todo)))
+    read = {t: _sample_reads[t] for t in unique}
     for branch, items in by_branch.items():
         texts = [t for t, _, _ in items]
         probs = [read[t] for t in texts]
@@ -583,10 +603,19 @@ async def sales_sample(x_workspace_key: Optional[str] = Header(default=None)):
 _ml_cache: dict = {}
 
 
-def _cached(kind, ws_id, rows, fn):
-    """Models are retrained only when the data changes (new rows, a new last day or a new total)."""
-    key = (kind, ws_id, len(rows), str(max((r.get("day") or r.get("start") for r in rows), default="")),
-           round(sum(float(r.get("amount") or 0) for r in rows), 2), sum(r.get("status") == "no_show" for r in rows))
+def _fingerprint(rows) -> str:
+    """A short hash of the data itself, so two companies with identical data (every demo copy) share one result."""
+    import hashlib
+    h = hashlib.md5()
+    for r in rows:
+        h.update(repr(sorted((k, str(v)) for k, v in r.items() if k not in ("id", "workspace_id"))).encode())
+    return h.hexdigest()
+
+
+def _cached(kind, ws_id, rows, fn, extra=None):
+    """Models are retrained only when the data changes. The key is the data's content, not the company, so every
+    visitor's copy of the demo reuses one trained result instead of training the same models again."""
+    key = (kind, _fingerprint(rows), _fingerprint(extra) if extra is not None else "")
     if key not in _ml_cache:
         if len(_ml_cache) > 200:
             _ml_cache.clear()
@@ -604,7 +633,6 @@ async def sales_ml(currency: str = "AED", x_workspace_key: Optional[str] = Heade
     reviews = db.my_dated_reviews(ws["id"], ws.get("business", ""))
     last = max(r["day"] for r in rows)
     annual = sum(r["amount"] for r in rows if (last - r["day"]).days < 365)
-    rv_sig = len(reviews)
     def run():
         out = {"complaints": complaint_cost.estimate(rows, reviews, annual_sales=annual)}
         try:
@@ -613,7 +641,7 @@ async def sales_ml(currency: str = "AED", x_workspace_key: Optional[str] = Heade
             print("Unusual-day model failed:", e)
             out["unusual"] = {"available": False, "reason": "The unusual-day model couldn't run on this data."}
         return out
-    data = _cached(f"sales-ml-{rv_sig}", ws["id"], rows, run)
+    data = _cached("sales-ml", ws["id"], rows, run, extra=reviews)
     r = fx.rates()
     rate = r["rates"].get(currency.upper(), 1.0)
     return {**_convert(data, rate), "has_sales": True, "currency": currency.upper() if currency.upper() in r["rates"] else "AED"}
@@ -684,7 +712,7 @@ def bookings_dashboard(currency: str = "AED", x_workspace_key: Optional[str] = H
     today = date.today()
     data = {"has_bookings": True, "summary": noshow.summary(rows, today),
             "forecast": noshow.bookings_forecast(rows, today),
-            "model": _cached("noshow", ws["id"], rows, lambda: noshow.analyse(rows, today)),
+            "model": _cached(f"noshow-{today}", ws["id"], rows, lambda: noshow.analyse(rows, today)),
             "sample": all(r["source"] == "sample" for r in rows), "sources": sorted({r["source"] for r in rows})}
     r = fx.rates()
     rate = r["rates"].get(currency.upper(), 1.0)
@@ -769,6 +797,10 @@ async def tasks_daily(x_tasks_token: Optional[str] = Header(default=None)):
             return {"queued": len(linked)}
         return {"skipped": "no Google listing linked"}
     report = await asyncio.get_running_loop().run_in_executor(None, lambda: notify.run_daily(refresh_reviews=refresh))
+    try:
+        report["old_demos_deleted"] = db.delete_old_demos()
+    except Exception as e:
+        print("Demo cleanup failed:", e)
     for ws in pending:
         for b in [b for b in db.company(ws)["branches"] if b.get("place")]:
             try:
@@ -1297,3 +1329,30 @@ def sales_manual(body: ManualSaleIn, x_workspace_key: Optional[str] = Header(def
     db.upsert_sales(ws["id"], [{"day": day, "branch": body.branch.strip(), "channel": sales._channel(body.channel),
                                 "amount": body.amount / rate, "orders": body.orders}], "manual")
     return {"saved": True, "day": day.isoformat()}
+
+
+def _warm_demo():
+    """Right after the server starts, open the demo once in the background and throw it away. The trained models stay
+    in memory, so the first real visitor's demo opens in a second or two instead of training everything."""
+    try:
+        if not DB_OK:
+            return
+        async def go():
+            d = await start_demo()
+            key = d["workspace_key"]
+            await sales_dashboard("AED", key)
+            await sales_ml("AED", key)
+            bookings_dashboard("AED", key)
+            return db.get_workspace(key)["id"]
+        ws_id = asyncio.run(go())
+        db.delete_workspaces([ws_id])
+        print("Demo ready (models trained in the background).")
+    except Exception as e:
+        print("Demo warm-up skipped:", e)
+
+
+@app.on_event("startup")
+def _start_warmup():
+    if os.getenv("WARM_DEMO", "1") != "0":
+        import threading
+        threading.Thread(target=_warm_demo, daemon=True).start()

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import ShowInEnglish from "../components/ShowInEnglish";
 import { api, getWorkspaceKey, loadPref } from "../lib/api";
 import { hasReviews, typeLabel } from "../lib/company";
 import { SENTIMENT_STYLE } from "../lib/samples";
@@ -64,7 +65,7 @@ export default function Overview({ company, dbAvailable, autoReviews, aiEnabled,
         </p>
         <div className="mt-8 flex flex-wrap items-center gap-3">
           <Button onClick={onStartSetup}>Set up my company</Button>
-          {!user && <Button variant="quiet" onClick={onDemo} disabled={demoBusy}>{demoBusy ? "Opening the demo… (a few seconds)" : "Try the demo"}</Button>}
+          {!user && <Button variant="quiet" onClick={onDemo} disabled={demoBusy}>{demoBusy || "Try the demo"}</Button>}
         </div>
         <p className="mt-4 text-[14px] text-ink-soft">
           {user ? "Setup takes about two minutes." : "Setup starts with signing in and takes about two minutes. The demo needs no account: a café and salon with sample sales, reviews and bookings, and a short guided tour."}
@@ -147,6 +148,7 @@ export default function Overview({ company, dbAvailable, autoReviews, aiEnabled,
               <li key={r.id} className="grid gap-4 py-5 md:grid-cols-2">
                 <div>
                   <p dir="auto" className="text-[17px] leading-relaxed">{r.text}</p>
+                  <ShowInEnglish text={r.text} style={r.style} />
                   <p className="mt-1 text-[13px] text-ink-soft">
                     <span className={SENTIMENT_STYLE[r.sentiment].text}>{SENTIMENT_STYLE[r.sentiment].label}</span>
                     <span className="capitalize">, {r.topic}</span>{r.branch ? `, ${r.branch}` : ""}{r.date ? `, ${new Date(r.date + "T00:00:00").toLocaleDateString(undefined, { day: "numeric", month: "short" })}` : ""}

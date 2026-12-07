@@ -135,7 +135,7 @@ export default function Setup({ company, signedIn, isOwner = true, autoReviews, 
         <div className="mt-8 border-t border-line pt-6">
           <h2 className="text-[18px] font-semibold">Just looking?</h2>
           <p className="mt-1 text-[15px] text-ink-soft">Open a demo café and salon with sample sales, reviews and bookings, and a guided tour of every page. No account needed.</p>
-          <Button variant="quiet" className="mt-3" onClick={onDemo} disabled={demoBusy}>{demoBusy ? "Opening the demo… (a few seconds)" : "Try the demo"}</Button>
+          <Button variant="quiet" className="mt-3" onClick={onDemo} disabled={demoBusy}>{demoBusy || "Try the demo"}</Button>
         </div>
       )}
           </div>

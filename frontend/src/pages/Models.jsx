@@ -50,7 +50,9 @@ export default function Models({ health, company }) {
       name: "What complaints cost", kind: "Regression with branch, weekday, season and holiday controls; block bootstrap",
       job: "Estimates how much sales move when complaints about one topic rise, and what fixing them could be worth.",
       checked: "Tested on 20 simulated cafés with known effects: how often real effects are found, and how often no-effect topics are wrongly flagged.",
-      here: cc?.available ? status(true, `${cc.effects.filter((e) => e.clear).length} topic(s) with a clear cost, from ${cc.days} days and ${cc.negative_reviews} complaints.`) : status(false, cc?.reason || "Needs sales and dated reviews."),
+      here: cc?.available ? (cc.measurable === false
+        ? status(false, `Not measurable yet: about ${cc.reviews_per_day} reviews a day is too few to separate a real effect from chance.`)
+        : status(true, `${cc.effects.filter((e) => e.clear).length} topic(s) with a clear cost, from ${cc.days} days and ${cc.negative_reviews} complaints.`)) : status(false, cc?.reason || "Needs sales and dated reviews."),
     },
     {
       name: "Unusual days", kind: "Out-of-fold LightGBM + robust z-scores (anomaly detection)",

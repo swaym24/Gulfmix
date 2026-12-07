@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import ShowInEnglish from "./ShowInEnglish";
 import { api, loadPref, savePref } from "../lib/api";
 import { SENTIMENT_STYLE, STYLE_LABEL } from "../lib/samples";
 import { Button, ErrorNote } from "./ui";
@@ -73,8 +74,8 @@ export default function ReviewExplorer({ rows, business, aiEnabled, inbox = fals
     if (!todo.length) return;
     setBusy("translate"); setError("");
     try {
-      const { translations: out } = await api.translate(todo, lang);
-      setTranslations((prev) => ({ ...prev, ...Object.fromEntries(todo.map((t, i) => [key(t), out[i]])) }));
+      const { translations: out, rough } = await api.translate(todo, lang);
+      setTranslations((prev) => ({ ...prev, ...Object.fromEntries(todo.map((t, i) => [key(t), rough ? { rough: out[i] } : out[i]])) }));
     } catch (e) { setError(e.message); } finally { setBusy(""); }
   }
 
@@ -158,7 +159,7 @@ export default function ReviewExplorer({ rows, business, aiEnabled, inbox = fals
               {LANGUAGES.map((l) => <option key={l}>{l}</option>)}
             </select>
           </label>
-          <Button variant="quiet" className="!px-3.5 !py-1.5 text-[14px]" onClick={translateVisible} disabled={!aiEnabled || busy || !filtered.length}>
+          <Button variant="quiet" className="!px-3.5 !py-1.5 text-[14px]" onClick={translateVisible} disabled={(!aiEnabled && lang !== "English") || busy || !filtered.length}>
             {busy === "translate" ? "Translating…" : "Translate"}
           </Button>
           <Button className="!px-3.5 !py-1.5 text-[14px]" onClick={summarise} disabled={!aiEnabled || busy || !filtered.length}>
@@ -166,7 +167,7 @@ export default function ReviewExplorer({ rows, business, aiEnabled, inbox = fals
           </Button>
         </div>
       </div>
-      {!aiEnabled && <p className="mt-2 text-[13px] text-ink-soft">Translate and Summarise need the AI key in the backend settings.</p>}
+      {!aiEnabled && <p className="mt-2 text-[13px] text-ink-soft">Without the AI key, Translate gives a rough word-by-word meaning in English, and Summarise is off.</p>}
       <ErrorNote>{error}</ErrorNote>
 
       {summary && (
@@ -183,7 +184,9 @@ export default function ReviewExplorer({ rows, business, aiEnabled, inbox = fals
             <li key={r.id || i} className={`grid gap-1 py-4 sm:gap-6 ${inbox ? "md:grid-cols-[minmax(0,1fr)_minmax(0,0.8fr)]" : "sm:grid-cols-[minmax(0,1fr)_auto]"}`}>
               <div className="min-w-0">
                 <p dir="auto" className="text-[16.5px] leading-relaxed">{r.text}</p>
-                {t && t !== r.text && <p dir="auto" className="mt-1 text-[15px] text-ink-soft">{lang}: {t}</p>}
+                {t?.rough ? <p className="mt-1 text-[15px] text-ink-soft"><span className="text-ink">Rough meaning:</span> {t.rough}</p>
+                  : t && t !== r.text ? <p dir="auto" className="mt-1 text-[15px] text-ink-soft"><span className="text-ink">{lang}:</span> {t}</p>
+                  : !t && <ShowInEnglish text={r.text} style={r.style} />}
                 <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] text-ink-soft">
                   <span className="flex items-center gap-1.5"><i aria-hidden className={`h-2 w-2 rounded-full ${SENTIMENT_STYLE[r.sentiment].bg}`} />{SENTIMENT_STYLE[r.sentiment].label}</span>
                   <span className="capitalize">{r.topic}</span>

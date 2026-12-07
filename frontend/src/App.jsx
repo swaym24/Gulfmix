@@ -13,7 +13,8 @@ import Account from "./pages/Account";
 
 function Status({ health }) {
   const parts = [];
-  if (health?.demo_mode) parts.push("Demo model");
+  if (health && health.model_ready === false) parts.push("Model loading");
+  else if (health?.demo_mode) parts.push("Demo model");
   if (health && !health.ai_enabled) parts.push("AI off");
   const text = !health ? "API offline" : parts.length ? parts.join(", ") : "Model and AI ready";
   const color = !health ? "bg-crimson" : parts.length ? "bg-date" : "bg-sea";
@@ -34,6 +35,7 @@ export default function App() {
   useEffect(() => { if (params.get("tab")) window.history.replaceState(null, "", window.location.pathname); }, []);   // eslint-disable-line react-hooks/exhaustive-deps
 
   const [health, setHealth] = useState(undefined);
+  const [healthTry, setHealthTry] = useState(0);
   const [user, setUser] = useState(null);
   const [role, setRole] = useState(null);
   const [companies, setCompanies] = useState([]);
@@ -70,6 +72,19 @@ export default function App() {
     }).catch(() => setHealth(null)).finally(() => setBooted(true));
   }, []);
 
+  // keep checking while the API is unreachable (it may still be starting or waking up) or the model is still loading
+  useEffect(() => {
+    if (health === undefined || (health && health.model_ready !== false)) return;
+    const t = setTimeout(() => {
+      api.health().then((h) => {
+        const wasOffline = health === null;
+        setHealth(h);
+        if (wasOffline) window.location.reload();     // it came up: start properly (company, session)
+      }).catch(() => { setHealth(null); setHealthTry((n) => n + 1); });
+    }, health === null ? 5000 : 3000);
+    return () => clearTimeout(t);
+  }, [health, healthTry]);
+
   const tabs = [
     { id: "overview", label: "Overview" },
     ...(hasReviews(company) ? [{ id: "reviews", label: "Reviews" }] : []),
@@ -85,14 +100,16 @@ export default function App() {
   const [tour, setTour] = useState(() => { const v = loadPref("gulfmix.tour", ""); return v === "" ? null : Number(v); });
   const isDemo = (company?.name || "").startsWith("Demo:") && !user;
   useEffect(() => { savePref("gulfmix.tour", tour === null ? "" : String(tour)); }, [tour]);
-  const [demoBusy, setDemoBusy] = useState(false);
+  const [demoBusy, setDemoBusy] = useState("");
   async function startDemo() {
-    setDemoBusy(true); setSignInError("");
+    setSignInError("");
+    setDemoBusy(health ? "Opening the demo…" : "Waking up the server… (the free server sleeps when nobody uses it; up to a minute)");
+    const slow = setTimeout(() => setDemoBusy("Still waking up the free server… almost there"), 15000);
     try {
       const r = await api.demo();
       clearSession(); setUser(null); setRole(null); setCompanies([]);
       setWorkspaceKey(r.workspace_key); setCompany(r.company); setTour(0);
-    } catch (e) { setSignInError(e.message); } finally { setDemoBusy(false); }
+    } catch (e) { setSignInError(e.message); } finally { clearTimeout(slow); setDemoBusy(""); }
   }
   const lookUp = (q) => { setLookup(q); setTab("business"); };
 

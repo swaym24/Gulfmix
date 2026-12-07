@@ -7,7 +7,9 @@ async function request(path, options = {}) {
   try {
     res = await fetch(`${API_URL}${path}`, options);
   } catch {
-    throw new Error(`Can't reach the API at ${API_URL}. Is the backend running?`);
+    throw new Error((API_URL.includes("localhost") || API_URL.includes("127.0.0.1")
+      ? `Can't reach the API at ${API_URL}. Start the backend: in a terminal, cd into backend and run "uvicorn app.main:app --reload", then refresh this page.`
+      : "Can't reach the server. The free server sleeps when nobody uses it: wait a minute and try again."));
   }
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.detail || `Request failed (${res.status})`);
@@ -106,7 +108,9 @@ export const api = {
   exportExcel: async (currency = "AED") => {
     let res;
     try { res = await fetch(`${API_URL}/export/sales.xlsx?currency=${currency}`, { headers: keyHeader() }); }
-    catch { throw new Error(`Can't reach the API at ${API_URL}. Is the backend running?`); }
+    catch { throw new Error((API_URL.includes("localhost") || API_URL.includes("127.0.0.1")
+      ? `Can't reach the API at ${API_URL}. Start the backend: in a terminal, cd into backend and run "uvicorn app.main:app --reload", then refresh this page.`
+      : "Can't reach the server. The free server sleeps when nobody uses it: wait a minute and try again.")); }
     if (!res.ok) throw new Error((await res.json().catch(() => ({}))).detail || `Export failed (${res.status})`);
     const name = (res.headers.get("content-disposition") || "").match(/filename="(.+)"/)?.[1] || "GulfMix sales.xlsx";
     const url = URL.createObjectURL(await res.blob());

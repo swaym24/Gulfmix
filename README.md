@@ -42,6 +42,12 @@ API docs (try every endpoint in the browser): http://localhost:8000/docs
 
 > With an empty `.env` it runs in **demo mode** (a simple keyword model, AI off). Good enough to build the frontend.
 
+**"Can't reach the API at http://localhost:8000"?** The backend isn't running in Terminal 1. Start it again:
+`cd backend && source .venv/bin/activate && uvicorn app.main:app --reload --port 8000`.
+If it says "Address already in use", an old copy is still running: `lsof -ti:8000 | xargs kill`, then start it again.
+The server answers within a couple of seconds; the sentiment model loads in the background (the header shows
+"Model loading" until it's ready), and if it can't be downloaded the server keeps running on the keyword rules.
+
 ### Terminal 2 — frontend
 
 ```bash
@@ -238,17 +244,39 @@ day's counts. Client phones and emails are hashed before saving.
 
 ## How the models were checked for overfitting
 
-- **Sales forecast**: tested on a separate simulator of UAE businesses (café, salon, shop, new business; summer dip,
-  Ramadan, Eid, paydays, promotions, noise) that the model never saw. Its weekly error is compared with a simple
-  "last 4 weeks" rule, and the gap between training and unseen error is reported. The model is only used for a company
-  when it beats the simple method on that company's own last 7–8 weeks (by 10% when there is less than a year of data).
-- Two leaks were found and fixed: the growth rate used in the test now comes only from weeks before the test, and the
-  no-show model no longer counts cancelled bookings in the "how busy was that day" feature.
-- **No-show risk**: training and unseen AUC are within about 0.02 of each other, so it isn't memorising.
+Every model is tested on data it never trained on, and only used when it beats a simple rule.
+
+- **Sales forecast**: tested on simulated UAE businesses (café, salon, shop, new business; summer dip, Ramadan, Eid,
+  paydays, promotions, noise) the model never saw, against a simple "last 4 weeks" rule. For each company it's only
+  used when it beats the simple method on that company's own last 7–8 weeks (by 10% with under a year of data).
+  Two leaks were found and fixed: the test's growth rate now comes only from weeks before the test, and the no-show
+  model no longer counts cancelled bookings in "how busy was that day".
+- **No-show risk**: AUC on training vs unseen months within 0.00–0.05 on three different datasets, and its
+  percentages are honest (predicted vs actual no-show rate within about 3 points in every fifth of bookings).
+- **Unusual days**: tested by planting 192 big drops and spikes in simulated sales, with and without a lasting
+  jump in sales (a new menu, a second delivery app). The model now follows lasting changes in level and compares
+  with the median of last year's same weekday, and the cutoff is 3.5 robust deviations: it finds about 62% of planted
+  days with 25–31 false flags, against 53–67% with 34–66 false flags before. Fewer false alerts matter most,
+  because each one can become an email.
+- **What complaints cost**: on simulated businesses with no real effect, a topic is wrongly flagged 0–6% of the time
+  (several topics are tested at once, so each must pass a stricter, Bonferroni-corrected bar). But with one or two
+  reviews a day, a topic's complaint share is mostly chance, so a real cost can't be measured reliably and would be
+  underestimated. The model now checks this (how much of the measure is counting noise, and whether complaints
+  help predict unseen days) and says "not measurable yet" instead of showing a number it can't stand behind.
+- **Sentiment**: the keyword rules (used when no trained model is available) now handle "not" a few words back
+  ("ma kan zain" = wasn't good) and read Gulf Arabizi through GulfMix's word list: 65.4% → 71.2% on the 52
+  human-written Gulf reviews, without choosing words from those reviews. On the same reviews, the fine-tuned
+  XLM-RoBERTa scored about 0.57 macro-F1, lower than the keyword rules (0.69). The Distill notebook therefore also
+  tries averaging the small model with the keyword rules (a fixed 50/50, chosen on the other test sets) and only
+  ships something that beats the rules on the Gulf reviews.
 
 ## Limits
 
 - With under a year of sales, the forecast is only about as good as the simple rule; it gets clearly better with 12+ months.
-- The distilled sentiment model is a little less accurate than the full model; the Distill notebook shows by how much.
+- The fine-tuned sentiment model was trained mostly on tweets and Tunisian Arabizi, and is weaker on Gulf customer
+  reviews than it should be. The best fix is real labelled Gulf reviews: once you have a few hundred from customers,
+  label them and fine-tune on them.
+- The 52 Gulf test reviews are few, and were written for this project; treat their scores as a rough guide.
+- What complaints cost needs a lot of reviews (about 5 a day) before it can show a number.
 
 The Gulf Arabizi test set is still small, spelling varies a lot between people, and sarcasm is hard for any model. Results are estimates; check important reviews yourself.

@@ -27,25 +27,60 @@ LABELS = DEFAULT_LABELS
 
 
 class DemoModel:
-    """Keyword scorer used only when no trained model is configured."""
+    """Keyword scorer, used only when no trained model is available.
+
+    Gulf Arabizi and Arabic words are first turned into rough English with GulfMix's word list (gloss.py), then
+    scored with a general English sentiment word list. "Not" flips the next few words, so "ma kan zain" (wasn't good)
+    and "mob zain" (not good) count as complaints. The word lists are general ones, not picked from the test reviews.
+    """
     name = "demo-keywords"
-    POS = set("good great love amazing excellent fast nice friendly helpful clean zain 6ayeb 7ilo mumtaz mumtaza "
-              "mashallah shukran mashkoreen ahsan ممتاز ممتازة زين حلو حلوة رائع شكرا".split())
-    NEG = set("bad worst late cold rude slow expensive terrible crash crashing crashes never khayes 5arban ghalya "
-              "ghali za7ma bared barid مب سيء بارد متأخر غالي غالية ضعيف يعلق".split())
-    NEGATORS = {"mob", "mub", "not", "no", "ma", "مب", "ما", "مو"}
+    POS = set("good great love loved lovely excellent amazing awesome perfect fast quick friendly helpful clean delicious "
+              "tasty fresh recommend recommended smooth easy best better nice polite respectful happy satisfied thanks "
+              "liked enjoy enjoyed professional reasonable worth beautiful kind wonderful fantastic tidy".split())
+    NEG = set("bad worst late cold rude slow expensive terrible awful horrible disgusting dirty broken wrong poor "
+              "disappointed disappointing overpriced stale tasteless rotten upset tired never waste wasted crash crashes "
+              "crashing problem problems issue issues complaint refund delay delayed noisy unprofessional unacceptable "
+              "smell hate hated".split())
+    # Arabic and Arabizi words the word list doesn't cover
+    POS_RAW = set("6ayeb 7ilo mumtaza mashkoreen ممتازة حلوة رائع راقي محترمين انصح أنصح".split())
+    NEG_RAW = set("khayes ghalya za7ma يعلق ضعيف شين سيئة خايس".split())
+    NEUTRAL = set("ok okay fine normal average ordinary 3adi عادي".split())
+    NEGATORS = set("not no never nobody nothing without wasn't didn't don't doesn't won't isn't aren't can't".split())
+    BAD_EVENTS = ("didn't reply", "didn't arrive", "won't come back", "there's no", "i didn't like it")
+
+    def _score(self, text: str) -> float:
+        from . import gloss
+        eng = gloss.rough_english(text)["text"].lower()
+        score = sum(-1.0 for p in self.BAD_EVENTS if p in eng)
+        for p in self.BAD_EVENTS:
+            eng = eng.replace(p, " ")
+        words = re.findall(r"[a-z']+|[؀-ۿ]+", eng.replace("’", "'"))
+        raw = set(re.findall(r"[\w؀-ۿ]+", normalise(text)))
+        neg_left, neutral = 0, 0
+        for w in words:
+            if w in self.NEGATORS:
+                neg_left = 3
+                continue
+            s = 1 if w in self.POS else -1 if w in self.NEG else 0
+            if w in self.NEUTRAL:
+                neutral += 1
+            if s and neg_left:
+                s = -s
+            score += s
+            neg_left = max(0, neg_left - 1)
+        score += sum(1 for w in raw if w in self.POS_RAW) - sum(1 for w in raw if w in self.NEG_RAW)
+        return score, neutral
 
     def predict(self, texts):
         out = []
         for t in texts:
-            words = re.findall(r"[\w؀-ۿ]+", normalise(t))
-            score = 0
-            for i, w in enumerate(words):
-                s = 1 if w in self.POS else -1 if w in self.NEG else 0
-                if s and i > 0 and words[i - 1] in self.NEGATORS:
-                    s = -s
-                score += s
-            out.append([0.1, 0.2, 0.7] if score > 0 else [0.7, 0.2, 0.1] if score < 0 else [0.2, 0.6, 0.2])
+            score, neutral = self._score(t)
+            if score > 0:
+                out.append([0.1, 0.2, 0.7])
+            elif score < 0:
+                out.append([0.7, 0.2, 0.1])
+            else:
+                out.append(list(NO_SIGNAL))
         return out
 
 
@@ -94,11 +129,30 @@ class SmallModel:
         from .topic_model import TopicModel
         self.m = TopicModel(path)
         self.order = [self.m.classes.index(l) for l in DEFAULT_LABELS]
-        self.name = f"{source} (distilled)"
         self.info = self.m.info
+        # the notebook decides, on held-out reviews, whether averaging with the keyword rules does better
+        self.blend = float(self.info.get("blend_keywords", 0) or 0)
+        self.kw = DemoModel() if self.blend else None
+        self.name = f"{source} (distilled" + (" + keywords)" if self.blend else ")")
 
     def predict(self, texts, batch_size=64):
-        return [[float(p[i]) for i in self.order] for p in self.m.predict_proba([normalise(t) for t in texts])]
+        out = [[float(p[i]) for i in self.order] for p in self.m.predict_proba([normalise(t) for t in texts])]
+        if self.kw:
+            out = blend(out, self.kw.predict(texts), self.blend)
+        return out
+
+
+NO_SIGNAL = [0.2, 0.6, 0.2]          # what the keyword rules say when they find no sentiment word
+
+
+def blend(model_probs, keyword_probs, weight):
+    """Average a model with the keyword rules, but only where the rules found a sentiment word: otherwise their
+    "neutral, I don't know" would pull good answers towards neutral."""
+    out = []
+    for m, k in zip(model_probs, keyword_probs):
+        m = [float(x) for x in m]
+        out.append(m if list(k) == NO_SIGNAL else [(1 - weight) * a + weight * b for a, b in zip(m, k)])
+    return out
 
 
 def _small_path(model_id: str):
@@ -134,6 +188,58 @@ def load_model():
         print("MODEL_ID not set -> DEMO mode (keyword model)")
         return DemoModel(), True
     print(f"Loading model {model_id} ...")
-    m = OnnxModel(model_id)
+    try:
+        m = OnnxModel(model_id)
+    except Exception as e:
+        # no internet, Hugging Face down, wrong MODEL_ID or not enough memory: keep the server running on the
+        # distilled model (or keywords) and say why, instead of crashing so the website can't reach it at all
+        print(f"Couldn't load the full model ({type(e).__name__}: {e}).")
+        path, source = _small_path(model_id)
+        if path:
+            print("Using the distilled model instead.")
+            LABELS = DEFAULT_LABELS
+            return SmallModel(path, source), False
+        print("Using the keyword model instead. Check MODEL_ID and your internet connection, then restart.")
+        return DemoModel(), True
     LABELS = m.labels
     return m, False
+
+
+class BackgroundModel:
+    """Loads the sentiment model in the background so the server answers at once (the full model takes 10-60 s,
+    longer on the first run while it downloads). Until it's ready, /health says so and anything that needs the
+    model waits for it."""
+
+    def __init__(self):
+        import threading
+        self._ready = threading.Event()
+        self.m, self.demo, self.error = None, False, None
+        threading.Thread(target=self._load, daemon=True).start()
+
+    def _load(self):
+        try:
+            self.m, self.demo = load_model()
+        except Exception as e:                      # last resort: never leave requests waiting forever
+            self.error = f"{type(e).__name__}: {e}"
+            print("Sentiment model failed to load:", self.error)
+            self.m, self.demo = DemoModel(), True
+        self._ready.set()
+
+    @property
+    def ready(self) -> bool:
+        return self._ready.is_set()
+
+    @property
+    def name(self) -> str:
+        return self.m.name if self.ready else "loading"
+
+    @property
+    def info(self):
+        return getattr(self.m, "info", None) if self.ready else None
+
+    def wait(self, timeout=None) -> bool:
+        return self._ready.wait(timeout)
+
+    def predict(self, texts, *a, **k):
+        self._ready.wait()
+        return self.m.predict(texts, *a, **k)

@@ -40,6 +40,27 @@ export default function MLInsights({ currency, money, compact }) {
               A regression on your {cc.days} days of sales{cc.branches > 1 ? ` at ${cc.branches} branches` : ""} and {cc.negative_reviews} complaints.
               It compares days with more complaints about one topic with comparable days (same branch, weekday, season, holidays) that had fewer.
             </p>
+            {cc.measurable === false ? (
+              <>
+                <p className="mt-4 max-w-[70ch] rounded-xl border border-line bg-card p-4 text-[15px]">{cc.why}</p>
+                <table className="mt-5 w-full max-w-xl text-left text-[15px]">
+                  <thead className="text-[13px] text-ink-soft">
+                    <tr className="border-b border-line">
+                      <th className="py-2 pr-4 font-normal">Complaints about</th>
+                      <th className="py-2 font-normal">Share of reviews in the last 8 weeks</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {cc.effects.map((e) => (
+                      <tr key={e.topic} className="border-b border-line">
+                        <td className="py-2.5 pr-4 font-medium">{e.label}</td>
+                        <td className="py-2.5">{e.recent_share}%</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </>
+            ) : (<>
             <table className="mt-5 w-full text-left text-[15px]">
               <thead className="text-[13px] text-ink-soft">
                 <tr className="border-b border-line">
@@ -58,7 +79,8 @@ export default function MLInsights({ currency, money, compact }) {
                       <span className="ml-2 text-[13px] text-ink-soft">({signed(e.low_pct)} to {signed(e.high_pct)})</span>
                     </td>
                     <td className="py-2.5 pr-4">{e.recent_share}%</td>
-                    <td className="py-2.5">{e.cost_per_year ? <span className="font-medium">{money(e.cost_per_year)}</span> : <span className="text-[13px] text-ink-soft">No clear cost</span>}</td>
+                    <td className="py-2.5">{e.cost_per_year ? <span className="font-medium">{money(e.cost_per_year)}</span>
+                      : <span className="text-[13px] text-ink-soft">{e.measurable === false ? "Too few reviews to measure" : "No clear cost"}</span>}</td>
                   </tr>
                 ))}
               </tbody>
@@ -67,6 +89,7 @@ export default function MLInsights({ currency, money, compact }) {
               Ranges are 90% bootstrap ranges. "No clear cost" means the range includes zero. This shows how sales and complaints move together, not proof that one causes the other.
               {cc.validation ? ` Out of sample, adding complaints changed the model's daily error from ${cc.validation.error_without}% to ${cc.validation.error_with_complaints}% on your last ${cc.validation.days_tested} days.` : ""}
             </p>
+            </>)}
 
             {costly.length > 0 && (
               <div className="mt-6 rounded-2xl border border-line bg-card p-6">

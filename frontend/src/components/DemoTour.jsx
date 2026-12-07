@@ -21,7 +21,7 @@ export const TOUR = [
   { tab: "insights", view: "sales", anchor: "chart-title", title: "Sales and complaints",
     text: "Weekly sales as a line, the share of negative reviews as bars, and the forecast dashed. Use Sales / Complaints / Both under the chart to look at one at a time. Hover for a week's numbers." },
   { tab: "insights", view: "sales", anchor: "cost-title", title: "What complaints cost",
-    text: "A regression estimates how much sales drop when complaints about one topic rise, and what that costs a year. Move the sliders to see what fixing it could be worth." },
+    text: "A regression estimates how much sales drop when complaints about one topic rise, and what that costs a year. It only shows a number when it can measure one reliably: with about one review a day, like this demo café, it says so instead of guessing." },
   { tab: "insights", view: "sales", anchor: "unusual-title", title: "Unusual days",
     text: "Anomaly detection: days when sales were far from what the model expected, with what else happened (a big order at JLT, complaints at Marina)." },
   { tab: "insights", view: "sales", anchor: "products-title", title: "Products",

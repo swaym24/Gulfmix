@@ -103,12 +103,25 @@ async def weekly_summary(reviews: list[dict], business: str) -> str:
 LANGUAGES = ["English", "Arabic", "Hindi", "Urdu", "Marathi", "Malayalam", "Tamil", "Bengali", "Tagalog", "Russian", "French"]
 
 
+_translated: dict = {}     # (language, text) -> translation: the same review is never sent to the AI twice
+
+
 async def translate_many(texts: list[str], language: str = "English") -> list[str]:
     """Translations into `language`, same order. Arabizi is read as Gulf Arabic."""
     if language not in LANGUAGES:
         language = "English"
     if not texts:
         return []
+    todo = list(dict.fromkeys(t for t in texts if (language, t) not in _translated))
+    if todo:
+        for t, tr in zip(todo, await _translate_now(todo, language)):
+            _translated[(language, t)] = tr
+        if len(_translated) > 20000:
+            _translated.clear()
+    return [_translated.get((language, t), t) for t in texts]
+
+
+async def _translate_now(texts: list[str], language: str) -> list[str]:
     listing = "\n".join(f"{i}: {t}" for i, t in enumerate(texts))
     system = (f"Translate each customer review into natural, plain {language}, written in its usual script. "
               "Reviews may be Gulf Arabic, Arabizi "

@@ -20,7 +20,7 @@ from . import uae_calendar
 
 MIN_DAYS = 120
 FOLDS = 6
-Z = 3.0
+Z = 3.5        # tested on simulated sales with planted unusual days: fewer false alerts than 3.0, more found than 4.0
 MIN_GAP = 0.15
 FEATURES = ["dow", "weekend", "month", "dom", "payday", "days_to_month_end", "ramadan", "ramadan_day", "eid", "holiday",
             "national_day", "season_sin", "season_cos", "last_year", "t"]
@@ -34,8 +34,11 @@ def _features(days, logy):
     for d in days:
         f = uae_calendar.features(d)
         doy = d.timetuple().tm_yday / 365.25
+        # same weekday last year, as the median of three weeks: one odd day last year shouldn't make this year's
+        # same day look unusual
+        ly = [lmap[x] for x in (d - timedelta(days=371), d - timedelta(days=364), d - timedelta(days=357)) if x in lmap]
         f.update(season_sin=math.sin(2 * math.pi * doy), season_cos=math.cos(2 * math.pi * doy),
-                 last_year=lmap.get(d - timedelta(days=364), np.nan), t=(d - t0).days)
+                 last_year=float(np.median(ly)) if ly else np.nan, t=(d - t0).days)
         rows.append([f[k] for k in FEATURES])
     return np.array(rows, float)
 
@@ -60,11 +63,18 @@ def expected(daily: dict):
     return days, logy, pred
 
 
+LOCAL = 14   # days either side used to follow slow changes in level that the model missed
+
+
 def score(logy, pred):
+    """Robust z-score of each day against the model, after removing slow drifts the out-of-fold model can't see
+    (a new branch, a slow month): the median miss of the 4 weeks around the day, not counting the day itself."""
     r = logy - pred
-    med = np.median(r)
-    mad = np.median(np.abs(r - med)) * 1.4826 or 1e-9
-    return (r - med) / mad, np.expm1(r - med)
+    n = len(r)
+    local = np.array([np.median(np.r_[r[max(0, i - LOCAL):i], r[i + 1:i + 1 + LOCAL]]) if n > 1 else 0.0 for i in range(n)])
+    rr = r - local
+    mad = np.median(np.abs(rr - np.median(rr))) * 1.4826 or 1e-9
+    return (rr - np.median(rr)) / mad, np.expm1(rr - np.median(rr)), local
 
 
 def find(sales: list, reviews: list, recent_days: int = 120, limit: int = 8) -> dict:
@@ -78,7 +88,7 @@ def find(sales: list, reviews: list, recent_days: int = 120, limit: int = 8) -> 
         days, logy, pred = expected(daily)
     except ImportError:
         return {"available": False, "reason": "The machine-learning library isn't installed on this server."}
-    z, gap = score(logy, pred)
+    z, gap, local = score(logy, pred)
     typical_error = float(np.median(np.abs(np.expm1(logy - pred))) * 100)
 
     neg = defaultdict(Counter)
@@ -118,7 +128,7 @@ def find(sales: list, reviews: list, recent_days: int = 120, limit: int = 8) -> 
         if i == 0 or i == len(days) - 1:
             why.append("it's the first or latest day in your data: if that day's sales weren't all entered yet, that explains it")
         flagged.append({"day": d.isoformat(), "actual_amount": round(float(np.exp(logy[i])), 2),
-                        "expected_amount": round(float(np.exp(pred[i] + np.median(logy - pred))), 2),
+                        "expected_amount": round(float(np.exp(pred[i] + local[i])), 2),
                         "gap_pct": round(float(gap[i]) * 100, 1), "z": round(float(z[i]), 1),
                         "direction": "high" if gap[i] > 0 else "low", "reasons": why,
                         # holidays that happen once a year can't be learned from one year of data: they're explained, not mysterious

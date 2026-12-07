@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import ShowInEnglish from "./ShowInEnglish";
 import { api } from "../lib/api";
 import { STYLE_LABEL } from "../lib/samples";
 import { SentimentBar } from "./ui";
@@ -64,7 +65,8 @@ export default function BatchDetails({ batch, business, aiEnabled, isCompetitor 
               <li key={i} className="grid gap-4 py-5 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
                 <div>
                   <p dir="auto" className="text-[17px] leading-relaxed">{r.text}</p>
-                  {english[r.text] && <p className="mt-1 text-[15px] italic text-ink-soft">{english[r.text]}</p>}
+                  {english[r.text] ? <p className="mt-1 text-[15px] text-ink-soft"><span className="text-ink">In English:</span> {english[r.text]}</p>
+                    : <ShowInEnglish text={r.text} style={r.style} />}
                   <p className="mt-1 text-[13px] capitalize text-ink-soft">{r.topic}, {STYLE_LABEL[r.style]}</p>
                 </div>
                 <ReplyBox review={r} business={business} compact />
