@@ -54,6 +54,11 @@ export default function Reviews({ company, dbAvailable, autoReviews, aiEnabled, 
   const onPaste = () => save(() => api.analyzeBatch(pasted.split("\n").map((l) => l.trim()).filter(Boolean),
     `${company?.name || "My"} reviews (pasted)`, true, "", branch));
 
+  async function checkReview(id, sentiment) {
+    setData((d) => ({ ...d, rows: d.rows.map((r) => (r.id === id ? { ...r, sentiment, checked: true } : r)) }));
+    try { await api.checkReview(id, sentiment); } catch (e) { setError(e.message); load(); }
+  }
+
   async function markReplied(id, replied) {
     setData((d) => ({ ...d, rows: d.rows.map((r) => (r.id === id ? { ...r, replied } : r)) }));
     try { await api.markReplied(id, replied); } catch (e) { setError(e.message); load(); }
@@ -181,7 +186,7 @@ export default function Reviews({ company, dbAvailable, autoReviews, aiEnabled, 
               </dl>
             </section>
           </div>
-          <ReviewExplorer rows={data.rows} business={company?.name} aiEnabled={aiEnabled} inbox onMarkReplied={markReplied}
+          <ReviewExplorer rows={data.rows} business={company?.name} aiEnabled={aiEnabled} inbox onMarkReplied={markReplied} onCheck={checkReview}
             title="Every review" initialReply={data.replied_counts?.not_replied ? "needs" : "all"} />
         </div>
       )}

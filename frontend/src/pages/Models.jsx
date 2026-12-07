@@ -6,12 +6,15 @@ export default function Models({ health, company }) {
   const [sales, setSales] = useState(null);
   const [ml, setMl] = useState(null);
   const [bookings, setBookings] = useState(null);
+  const [checked, setChecked] = useState(null);
+  const [dlError, setDlError] = useState("");
 
   useEffect(() => {
     if (!getWorkspaceKey()) return;
     api.salesDashboard("AED").then(setSales).catch(() => setSales({}));
     api.salesML("AED").then(setMl).catch(() => setMl({}));
     if (company?.bookings) api.bookingsDashboard("AED").then(setBookings).catch(() => setBookings({}));
+    api.checkedStats().then(setChecked).catch(() => setChecked(null));
   }, [company?.bookings]);
 
   const fc = sales?.forecast, cc = ml?.complaints, un = ml?.unusual, ns = bookings?.model, tm = health?.topic_model;
@@ -21,7 +24,7 @@ export default function Models({ health, company }) {
       name: "Sentiment", kind: "Fine-tuned transformer (XLM-RoBERTa), exported to ONNX",
       job: "Reads each review in English, Arabic, Arabizi or a mix and says negative, neutral or positive.",
       checked: "Trained in GulfMix.ipynb on Gulf reviews plus public Arabic, Arabizi and English sets; tested on human-written Gulf reviews it never saw.",
-      here: health?.demo_mode ? status(false, "Running keyword rules for now: set MODEL_ID (and, on a 512 MB server, upload the distilled model from GulfMix_Distill.ipynb).")
+      here: health?.demo_mode ? status(true, "Running GulfMix's Gulf keyword rules. On 52 hand-written Gulf reviews they beat the fine-tuned model (0.69 vs 0.46 macro-F1), so they're used until a trained model beats them on real, checked reviews (see below).")
         : health?.model_info?.gulf_seed_f1 ? status(true, `Distilled version of the transformer (fits a small server): macro-F1 ${health.model_info.gulf_seed_f1} on human-written Gulf reviews, vs ${health.model_info.teacher_gulf_seed_f1} for the full transformer; agrees with it on ${health.model_info.agreement} of unseen reviews.`)
         : status(true, `Running ${health?.model || "the trained model"}.`),
     },
@@ -90,6 +93,53 @@ export default function Models({ health, company }) {
           </li>
         ))}
       </ul>
+
+      <section aria-labelledby="real-accuracy" className="mt-12">
+        <h2 id="real-accuracy" className="text-[26px] font-semibold">Sentiment accuracy on your real reviews</h2>
+        <p className="mt-2 max-w-[70ch] text-[15px] text-ink-soft">
+          Test sets only go so far. On the Reviews page, each review asks "Right?": answer Yes, or pick what it really is.
+          Corrections fix that review everywhere, and every answer measures the model on real customers.
+          The target is {Math.round((checked?.target || 0.7) * 100)}% right.
+        </p>
+        {!checked ? <p className="mt-4 text-[15px] text-ink-soft">Sign in and set up your company to use this.</p>
+          : !checked.checked ? <p className="mt-4 rounded-xl border border-line bg-card p-4 text-[15px]">No reviews checked yet. Check about 50 on the Reviews page (it takes a few minutes) and the real accuracy shows here.</p>
+          : (
+          <div className="mt-5 rounded-2xl border border-line bg-card p-6">
+            <dl className="grid gap-6 sm:grid-cols-3">
+              <div>
+                <dt className="text-[14px] text-ink-soft">Right now ({checked.model_now.name === "demo-keywords" ? "keyword rules" : "trained model"})</dt>
+                <dd className={`mt-1 font-display text-[40px] font-semibold leading-none ${checked.model_now.accuracy >= checked.target ? "text-sea" : "text-crimson"}`}>
+                  {Math.round(checked.model_now.accuracy * 100)}%
+                </dd>
+                <dd className="mt-1 text-[13px] text-ink-soft">
+                  {checked.enough ? `likely between ${Math.round(checked.model_now.low * 100)}% and ${Math.round(checked.model_now.high * 100)}%`
+                    : `from only ${checked.checked} review${checked.checked === 1 ? "" : "s"}: check at least 50 for a number you can trust`}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-[14px] text-ink-soft">Keyword rules, same reviews</dt>
+                <dd className="mt-1 font-display text-[40px] font-semibold leading-none">{Math.round(checked.keyword_rules.accuracy * 100)}%</dd>
+              </div>
+              <div>
+                <dt className="text-[14px] text-ink-soft">Reviews checked</dt>
+                <dd className="mt-1 font-display text-[40px] font-semibold leading-none">{checked.checked}</dd>
+                <dd className="mt-1 text-[13px] text-ink-soft">{checked.corrected} corrected</dd>
+              </div>
+            </dl>
+            <p className="mt-5 text-[15px]">
+              {!checked.enough ? "Keep checking: with fewer than 50 reviews, a few answers move the number a lot."
+                : checked.meets_target ? `Meets the ${Math.round(checked.target * 100)}% target on your real reviews.`
+                : `Below the ${Math.round(checked.target * 100)}% target on your real reviews. The checked reviews are what fixes it: download them and run GulfMix_Distill.ipynb, which trains on them and only ships a model that does better on checked reviews it didn't train on.`}
+            </p>
+            {Object.keys(checked.by_style || {}).length > 0 && (
+              <p className="mt-2 text-[14px] text-ink-soft">By writing style: {Object.entries(checked.by_style).map(([k, v]) => `${k} ${Math.round(v.accuracy * 100)}% (${v.checked})`).join(", ")}</p>
+            )}
+            <button onClick={() => { setDlError(""); api.downloadChecked().catch((e) => setDlError(e.message)); }}
+              className="mt-4 text-[14px] underline underline-offset-4 hover:text-ink">Download checked reviews (CSV, for training)</button>
+            {dlError && <p className="mt-1 text-[13px] text-crimson">{dlError}</p>}
+          </div>
+        )}
+      </section>
     </div>
   );
 }

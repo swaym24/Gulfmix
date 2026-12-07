@@ -12,7 +12,7 @@ const daysAgo = (n) => new Date(Date.now() - n * 86400000).toISOString().slice(0
 const negShare = (rows) => (rows.length ? Math.round((rows.filter((r) => r.sentiment === "negative").length / rows.length) * 100) : null);
 
 /** Your company at a glance. New companies see what to set up first. */
-export default function Overview({ company, dbAvailable, autoReviews, aiEnabled, signInReady, user, go, onStartSetup, onDemo, demoBusy }) {
+export default function Overview({ company, dbAvailable, dbError, autoReviews, aiEnabled, signInReady, user, go, onStartSetup, onDemo, demoBusy }) {
   const [reviews, setReviews] = useState(null);
   const [sales, setSales] = useState(null);
   const [error, setError] = useState("");
@@ -52,7 +52,14 @@ export default function Overview({ company, dbAvailable, autoReviews, aiEnabled,
   const compact = (v) => new Intl.NumberFormat(currency === "INR" ? "en-IN" : "en-AE", { style: "currency", currency, notation: "compact", maximumFractionDigits: 1 }).format(v || 0);
 
   if (!dbAvailable) {
-    return <p className="text-[17px] text-ink-soft">GulfMix needs its database to show your company. Check that the backend is running.</p>;
+    return (
+      <div className="max-w-[70ch] text-[17px] text-ink-soft">
+        <p>GulfMix can't reach its database, so it can't show your company yet.</p>
+        {dbError && <p className="mt-2 text-ink">Reason: {dbError}.</p>}
+        <p className="mt-2 text-[15px]">It tries again by itself every few seconds; this page updates when it connects.
+          On your laptop, you can also remove the DATABASE_URL line from backend/.env to use a local database file instead.</p>
+      </div>
+    );
   }
 
   // a new visitor or a company that hasn't finished setup

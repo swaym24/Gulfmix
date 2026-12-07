@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import ShowInEnglish from "./ShowInEnglish";
+import CheckSentiment from "./CheckSentiment";
 import { api, loadPref, savePref } from "../lib/api";
 import { SENTIMENT_STYLE, STYLE_LABEL } from "../lib/samples";
 import { Button, ErrorNote } from "./ui";
@@ -26,7 +27,7 @@ const fmtDay = (d) => new Date(d + "T00:00:00").toLocaleDateString(undefined, { 
  * Every review, with filters, translation and an AI summary of what's shown.
  * inbox = your own company's reviews: dates, branches, replied / not replied, reply suggestions.
  */
-export default function ReviewExplorer({ rows, business, aiEnabled, inbox = false, onMarkReplied, title = "Every review",
+export default function ReviewExplorer({ rows, business, aiEnabled, inbox = false, onMarkReplied, onCheck, title = "Every review",
                                          initialReply = "all" }) {
   const [reply, setReply] = useState(initialReply);    // all, needs, not, done
   const [branch, setBranch] = useState("all");
@@ -196,6 +197,7 @@ export default function ReviewExplorer({ rows, business, aiEnabled, inbox = fals
                   {inbox && r.source && <span>{r.source}</span>}
                   {inbox && r.replied === true && <span className="text-sea">Replied</span>}
                   {inbox && r.replied === false && <span className={r.sentiment === "positive" ? "" : "text-crimson"}>Not replied</span>}
+                  {onCheck && <CheckSentiment review={r} onCheck={onCheck} />}
                 </div>
               </div>
               {inbox && (

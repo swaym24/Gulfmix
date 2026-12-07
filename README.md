@@ -242,6 +242,19 @@ day's counts. Client phones and emails are hashed before saving.
 - **Gulf seed set** — our own test reviews, drafted with AI and checked by native Gulf Arabic speakers
 - Base model **XLM-RoBERTa** (MIT licence)
 
+## Checking reviews: real accuracy and better training data
+
+Under every review on the Reviews page, GulfMix asks **"Right?"**. Answer **Yes**, or **No, it's…** and pick the right one.
+- A correction changes that review everywhere: counts, the weekly report, complaint topics and alerts.
+- Every answer, yes or no, measures the model on real customers. **Insights > Models** shows the live accuracy against
+  the **70% target**, the keyword rules' accuracy on the same reviews, and a likely range (check 50+ for a number you can trust).
+- **Download checked reviews (CSV)** on that page, put the file in `gulfmix_data` on your Google Drive as
+  `checked_reviews.csv`, and run `GulfMix_Distill.ipynb`: it trains on 80% of them and keeps 20% as the final test. It
+  only uploads a model that, on those held-out real reviews, **reaches 70% accuracy and beats the keyword rules**.
+- The owner can download every company's checked reviews (not demo copies) with
+  `curl -H "X-Tasks-Token: <TASKS_TOKEN>" https://<your-api>/labels/all.csv -o gulfmix_checked_reviews.csv`.
+  If you use clients' corrections to train, say so in your terms.
+
 ## How the models were checked for overfitting
 
 Every model is tested on data it never trained on, and only used when it beats a simple rule.

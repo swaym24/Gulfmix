@@ -104,6 +104,10 @@ reviews = Table(
     Column("topic", String(40), nullable=False),
     Column("review_date", Date, nullable=True),                 # when the customer wrote it (for trends next to sales)
     Column("replied", Integer, nullable=True),                  # 1 = the business replied, 0 = not yet, empty = unknown
+    # a person checked this review: `sentiment` then holds their answer and `model_sentiment` what the model said,
+    # so every count uses the right answer and we can measure the model on real reviews
+    Column("model_sentiment", String(16), nullable=True),
+    Column("checked_at", DateTime, nullable=True),
 )
 sales = Table(
     "sales", meta,
@@ -202,6 +206,10 @@ def init():
             c.execute(text("ALTER TABLE reviews ADD COLUMN review_date DATE"))
         if "replied" not in rcols:
             c.execute(text("ALTER TABLE reviews ADD COLUMN replied INTEGER"))
+        if "model_sentiment" not in rcols:
+            c.execute(text("ALTER TABLE reviews ADD COLUMN model_sentiment VARCHAR(16)"))
+        if "checked_at" not in rcols:
+            c.execute(text("ALTER TABLE reviews ADD COLUMN checked_at TIMESTAMP"))
     wcols = {c["name"] for c in inspect(engine).get_columns("workspaces")}
     adds = {"business_type": "VARCHAR(40) NOT NULL DEFAULT ''", "currency": "VARCHAR(3) NOT NULL DEFAULT 'AED'",
             "branches": "TEXT NOT NULL DEFAULT '[]'", "review_sources": "TEXT NOT NULL DEFAULT '[]'",
@@ -689,7 +697,8 @@ def my_reviews(ws_id: int, my_name: str = "") -> list:
     with engine.connect() as c:
         rows = c.execute(
             select(reviews.c.id, reviews.c.text, reviews.c.sentiment, reviews.c.confidence, reviews.c.style, reviews.c.topic,
-                   reviews.c.review_date, reviews.c.replied, uploads.c.branch, uploads.c.label, uploads.c.created_at)
+                   reviews.c.review_date, reviews.c.replied, uploads.c.branch, uploads.c.label, uploads.c.created_at,
+                   reviews.c.checked_at, reviews.c.model_sentiment)
             .select_from(reviews.join(uploads, reviews.c.upload_id == uploads.c.id))
             .where(uploads.c.workspace_id == ws_id, func.lower(uploads.c.owner).in_(["", my_name.strip().lower()]))
             .order_by(uploads.c.created_at.desc(), reviews.c.id)
@@ -703,6 +712,7 @@ def my_reviews(ws_id: int, my_name: str = "") -> list:
         out.append({"id": r["id"], "text": r["text"], "sentiment": r["sentiment"], "confidence": r["confidence"], "style": r["style"],
                     "topic": r["topic"], "date": r["review_date"].isoformat() if r["review_date"] else None,
                     "replied": None if r["replied"] is None else bool(r["replied"]), "branch": r["branch"] or "",
+                    "checked": r["checked_at"] is not None, "model_sentiment": r["model_sentiment"],
                     "source": "Google" if "Google reviews" in r["label"] else ("Sample" if r["label"].startswith("Sample") else r["label"])})
     out.sort(key=lambda x: x["date"] or "", reverse=True)
     return out
@@ -829,6 +839,43 @@ def session_user(token: str):
 def end_session(token: str):
     with engine.begin() as c:
         c.execute(delete(sessions).where(sessions.c.token_hash == _hash(token)))
+
+
+def check_review(ws_id: int, review_id: int, sentiment: str):
+    """A person says what this review really is. Keeps the model's first answer for measuring it."""
+    with engine.begin() as c:
+        row = c.execute(select(reviews.c.sentiment, reviews.c.model_sentiment).where(
+            reviews.c.id == review_id, reviews.c.upload_id.in_(select(uploads.c.id).where(uploads.c.workspace_id == ws_id)))).first()
+        if not row:
+            return None
+        model = row[1] or row[0]
+        c.execute(reviews.update().where(reviews.c.id == review_id).values(
+            sentiment=sentiment, model_sentiment=model, checked_at=_now()))
+    return {"model_sentiment": model, "sentiment": sentiment}
+
+
+def checked_reviews(ws_id: Optional[int] = None) -> list:
+    """Reviews a person checked: the text, the right answer and what the model said. All companies when ws_id is None
+    (demo copies left out, since their reviews are sample text)."""
+    stmt = (select(reviews.c.text, reviews.c.sentiment, reviews.c.model_sentiment, reviews.c.style, reviews.c.topic,
+                   reviews.c.checked_at, uploads.c.workspace_id)
+            .select_from(reviews.join(uploads, reviews.c.upload_id == uploads.c.id)
+                         .join(workspaces, uploads.c.workspace_id == workspaces.c.id))
+            .where(reviews.c.checked_at.is_not(None)))
+    stmt = stmt.where(uploads.c.workspace_id == ws_id) if ws_id is not None else stmt.where(~workspaces.c.business.like("Demo:%"))
+    with engine.connect() as c:
+        rows = c.execute(stmt.order_by(reviews.c.checked_at)).mappings().all()
+    seen, out = set(), []
+    for r in rows:                                    # the same text checked twice: keep the latest answer
+        k = (r["workspace_id"], r["text"].strip().lower())
+        if k in seen:
+            out = [o for o in out if (o["_k"]) != k]
+        seen.add(k)
+        out.append({"_k": k, "text": r["text"], "sentiment": r["sentiment"], "model_sentiment": r["model_sentiment"] or r["sentiment"],
+                    "style": r["style"], "topic": r["topic"], "checked_at": r["checked_at"]})
+    for o in out:
+        o.pop("_k")
+    return out
 
 
 def set_replied(ws_id: int, review_id: int, replied: bool) -> bool:

@@ -74,14 +74,15 @@ export default function App() {
 
   // keep checking while the API is unreachable (it may still be starting or waking up) or the model is still loading
   useEffect(() => {
-    if (health === undefined || (health && health.model_ready !== false)) return;
+    if (health === undefined || (health && health.model_ready !== false && health.database)) return;
     const t = setTimeout(() => {
       api.health().then((h) => {
-        const wasOffline = health === null;
+        const cameBack = health === null || (!health.database && h.database);
         setHealth(h);
-        if (wasOffline) window.location.reload();     // it came up: start properly (company, session)
+        if (cameBack) window.location.reload();       // it came up: start properly (company, session)
+        else if (!h.database) setHealthTry((n) => n + 1);   // keep checking until the database connects
       }).catch(() => { setHealth(null); setHealthTry((n) => n + 1); });
-    }, health === null ? 5000 : 3000);
+    }, health === null ? 5000 : !health.database ? 15000 : 3000);
     return () => clearTimeout(t);
   }, [health, healthTry]);
 
@@ -203,7 +204,7 @@ export default function App() {
         {signInError && <p role="alert" className="mb-6 rounded-lg border border-crimson/30 bg-crimson/5 px-4 py-3 text-[15px] text-crimson">{signInError}</p>}
         {!booted ? <p className="text-[17px] text-ink-soft">Loading…</p> : (
           <>
-            {tab === "overview" && <Overview company={company} dbAvailable={db} autoReviews={auto} aiEnabled={ai} signInReady={signInReady}
+            {tab === "overview" && <Overview company={company} dbAvailable={db} dbError={health?.database_error} autoReviews={auto} aiEnabled={ai} signInReady={signInReady}
               user={user} go={go} onStartSetup={() => go("setup")} onDemo={startDemo} demoBusy={demoBusy} />}
             {tab === "setup" && <Setup company={company} signedIn={!!user} isOwner={!user || role === "owner"} autoReviews={auto}
               signInReady={signInReady} onSignIn={signIn} onSignedIn={signedIn} theme={theme} foodicsAvailable={!!health?.foodics}

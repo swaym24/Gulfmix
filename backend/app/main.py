@@ -43,12 +43,47 @@ app.add_middleware(
 MODEL = model_mod.BackgroundModel()     # loads in the background: the API answers straight away
 from . import topic_model as _tm  # noqa: E402
 __import__("threading").Thread(target=_tm.get, daemon=True).start()   # topic model: loads in the background too
-try:
-    db.init()
-    DB_OK = True
-except Exception as e:  # the app still analyses reviews without a database
-    print("Database not available:", e)
-    DB_OK = False
+DB_OK, DB_ERROR, _db_tried = False, None, [0.0]
+
+
+def _db_ready() -> bool:
+    """Connect to the database, and if that failed (Wi-Fi blip, Neon waking up), try again at most every 15 seconds
+    instead of staying offline until the server restarts. The app still analyses reviews without a database."""
+    global DB_OK, DB_ERROR
+    import time as _t
+    if DB_OK or _t.time() - _db_tried[0] < 15:
+        return DB_OK
+    _db_tried[0] = _t.time()
+    try:
+        db.init()
+        DB_OK, DB_ERROR = True, None
+        print("Database connected:", db.kind())
+    except Exception as e:
+        DB_OK = False
+        DB_ERROR = _db_reason(e)
+        print("Database not available:", DB_ERROR, "| full error:", str(e).splitlines()[0][:300])
+    return DB_OK
+
+
+def _db_reason(e) -> str:
+    """A plain reason for the website (never the connection string)."""
+    m = str(e).lower()
+    if "password authentication failed" in m:
+        return "the database password in DATABASE_URL is wrong (it may have been reset in Neon): copy a fresh connection string from Neon > Connect"
+    if "could not translate host" in m or "name or service not known" in m or "nodename nor servname" in m:
+        return "the database address can't be found: check your internet connection and the host in DATABASE_URL"
+    if "connection refused" in m:
+        return "nothing answered at the database address: check DATABASE_URL (and, for a local database, that it's running)"
+    if "timeout" in m or "timed out" in m:
+        return "the database didn't answer in time: check your internet connection (Neon may be waking up; it retries by itself)"
+    if "does not exist" in m:
+        return "the database name in DATABASE_URL doesn't exist in Neon"
+    if "ssl" in m:
+        return "the secure connection to the database failed: keep ?sslmode=require at the end of DATABASE_URL"
+    return "couldn't connect to the database (" + type(e).__name__ + "): see the backend terminal for details"
+
+
+_db_ready()
 MAX_BATCH = int(os.getenv("MAX_BATCH", "2000"))
 
 
@@ -99,7 +134,7 @@ def _topic_info():
 @app.get("/health")
 def health():
     return {"status": "ok", "model": MODEL.name, "model_ready": MODEL.ready, "model_info": getattr(MODEL, "info", None), "demo_mode": MODEL.demo, "ai_enabled": ai.ai_enabled(),
-            "database": db.kind() if DB_OK else None, "topic_model": _topic_info(), "auto_reviews": google_reviews.enabled(), "foodics": foodics.enabled(),
+            "database": db.kind() if _db_ready() else None, "database_error": None if DB_OK else DB_ERROR, "topic_model": _topic_info(), "auto_reviews": google_reviews.enabled(), "foodics": foodics.enabled(),
             "google_sign_in": auth.enabled(), "email_codes_sent": mailer.enabled()}
 
 
@@ -130,7 +165,7 @@ def _summarise(rows):
 
 
 def _workspace_or_none(key):
-    if not key or not DB_OK:
+    if not key or not _db_ready():
         return None
     ws = db.get_workspace(key)
     if not ws:
@@ -269,8 +304,8 @@ def _parse_day(value):
 # ---------- Workspaces and history (saved in the database) ----------
 
 def _need_db():
-    if not DB_OK:
-        raise HTTPException(503, "History isn't available: the database isn't connected. Set DATABASE_URL.")
+    if not _db_ready():
+        raise HTTPException(503, f"The database isn't connected: {DB_ERROR or 'set DATABASE_URL'}.")
 
 
 def _need_ws(key):
@@ -1097,7 +1132,7 @@ def company_new(authorization: Optional[str] = Header(default=None)):
 
 @app.post("/auth/logout")
 def auth_logout(authorization: Optional[str] = Header(default=None)):
-    if DB_OK:
+    if _db_ready():
         db.end_session(_bearer(authorization))
     return {"ok": True}
 
@@ -1227,6 +1262,105 @@ def mark_replied(review_id: int, body: RepliedIn, x_workspace_key: Optional[str]
     return {"ok": True}
 
 
+# ---------- People checking reviews: corrections, live accuracy, training data ----------
+
+TARGET_ACCURACY = 0.70
+
+
+class CheckIn(BaseModel):
+    sentiment: str = Field(..., pattern="^(negative|neutral|positive)$")
+
+
+@app.post("/my-reviews/{review_id}/check")
+def check_review(review_id: int, body: CheckIn, x_workspace_key: Optional[str] = Header(default=None)):
+    """Someone says what a review really is ("right" confirms the model, or a different answer corrects it).
+    The review's sentiment changes everywhere, and the check is kept to measure the model on real reviews."""
+    ws = _need_ws(x_workspace_key)
+    out = db.check_review(ws["id"], review_id, body.sentiment)
+    if not out:
+        raise HTTPException(404, "That review wasn't found.")
+    return {"ok": True, **out}
+
+
+def _macro_f1(gold, pred):
+    f1s = []
+    for l in model_mod.DEFAULT_LABELS:
+        tp = sum(g == p == l for g, p in zip(gold, pred))
+        fp = sum(p == l != g for g, p in zip(gold, pred))
+        fn = sum(g == l != p for g, p in zip(gold, pred))
+        if tp + fp + fn:
+            f1s.append(2 * tp / (2 * tp + fp + fn))
+    return round(sum(f1s) / len(f1s), 3) if f1s else None
+
+
+def accuracy_report(rows: list) -> dict:
+    """How right the sentiment reading is on reviews people checked: the model at the time, the model running now,
+    and the keyword rules, on exactly the same reviews."""
+    n = len(rows)
+    if not n:
+        return {"checked": 0, "target": TARGET_ACCURACY}
+    gold = [r["sentiment"] for r in rows]
+    texts = [r["text"] for r in rows][:3000]
+    now = [model_mod.DEFAULT_LABELS[max(range(3), key=lambda i: p[i])] for p in MODEL.predict(texts)]
+    kw = [model_mod.DEFAULT_LABELS[max(range(3), key=lambda i: p[i])] for p in model_mod.DemoModel().predict(texts)]
+    at_time = [r["model_sentiment"] for r in rows]
+
+    def score(pred):
+        g = gold[:len(pred)]
+        acc = sum(a == b for a, b in zip(g, pred)) / len(pred)
+        return {"accuracy": round(acc, 3), "macro_f1": _macro_f1(g, pred)}
+
+    styles = {}
+    for st in sorted({r["style"] for r in rows}):
+        idx = [i for i, r in enumerate(rows[:len(now)]) if r["style"] == st]
+        if len(idx) >= 10:
+            styles[st] = {"checked": len(idx), "accuracy": round(sum(gold[i] == now[i] for i in idx) / len(idx), 3)}
+    cur = score(now)
+    # with few checks the accuracy can move a lot: a rough 95% range so nobody reads too much into 20 reviews
+    import math
+    half = 1.96 * math.sqrt(max(cur["accuracy"] * (1 - cur["accuracy"]), 1e-9) / len(now))
+    return {"checked": n, "target": TARGET_ACCURACY, "corrected": sum(a != b for a, b in zip(at_time, gold)),
+            "model_now": {**cur, "name": MODEL.name, "low": round(max(0, cur["accuracy"] - half), 3),
+                          "high": round(min(1, cur["accuracy"] + half), 3)},
+            "model_at_the_time": score(at_time), "keyword_rules": score(kw), "by_style": styles,
+            "meets_target": cur["accuracy"] >= TARGET_ACCURACY and n >= 50,
+            "enough": n >= 50}
+
+
+@app.get("/my-reviews/checked")
+def checked_stats(x_workspace_key: Optional[str] = Header(default=None)):
+    ws = _need_ws(x_workspace_key)
+    return accuracy_report(db.checked_reviews(ws["id"]))
+
+
+def _labels_csv(rows, filename):
+    from fastapi.responses import StreamingResponse
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    w.writerow(["text", "sentiment", "model_sentiment", "style", "topic"])
+    for r in rows:
+        w.writerow([r["text"], r["sentiment"], r["model_sentiment"], r["style"], r["topic"]])
+    return StreamingResponse(io.BytesIO(buf.getvalue().encode("utf-8")), media_type="text/csv",
+                             headers={"Content-Disposition": f'attachment; filename="{filename}"'})
+
+
+@app.get("/my-reviews/checked.csv")
+def checked_csv(x_workspace_key: Optional[str] = Header(default=None)):
+    """This company's checked reviews, to train and test GulfMix's model in Colab (GulfMix_Distill.ipynb)."""
+    ws = _need_ws(x_workspace_key)
+    return _labels_csv(db.checked_reviews(ws["id"]), "checked_reviews.csv")
+
+
+@app.get("/labels/all.csv")
+def all_labels_csv(x_tasks_token: Optional[str] = Header(default=None)):
+    """Checked reviews from every company (not demo copies), for the GulfMix owner to train on. Needs TASKS_TOKEN."""
+    expected = os.getenv("TASKS_TOKEN", "").strip()
+    if not expected or not x_tasks_token or not secrets.compare_digest(expected, x_tasks_token.strip()):
+        raise HTTPException(403, "Needs the X-Tasks-Token header.")
+    _need_db()
+    return _labels_csv(db.checked_reviews(None), "gulfmix_checked_reviews.csv")
+
+
 # ---------- Weekly report (sales) and questions about sales ----------
 
 @app.get("/sales/weekly")
@@ -1335,7 +1469,7 @@ def _warm_demo():
     """Right after the server starts, open the demo once in the background and throw it away. The trained models stay
     in memory, so the first real visitor's demo opens in a second or two instead of training everything."""
     try:
-        if not DB_OK:
+        if not _db_ready():
             return
         async def go():
             d = await start_demo()
