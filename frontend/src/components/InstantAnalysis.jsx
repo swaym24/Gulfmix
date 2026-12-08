@@ -20,6 +20,7 @@ export default function InstantAnalysis({ name, address = "", mine = false, bran
   const [error, setError] = useState("");
   const [pasted, setPasted] = useState("");
   const [showAll, setShowAll] = useState(false);
+  const [match, setMatch] = useState("ask");     // my own business: "ask" whether Google found the right place, "yes" or "removed"
 
   async function finish(makeRequest) {
     setState("loading"); setError("");
@@ -68,8 +69,29 @@ export default function InstantAnalysis({ name, address = "", mine = false, bran
         </div>
       )}
 
-      {state === "done" && batch && (
+      {state === "done" && batch && mine && match === "removed" && (
+        <p className="text-[15px] text-ink-soft">
+          Removed. To get the right reviews, open <b className="text-ink">Your reviews</b>, click <b className="text-ink">Get your Google reviews</b>,
+          and type your business's name exactly as it appears on Google Maps.
+        </p>
+      )}
+
+      {state === "done" && batch && !(mine && match === "removed") && (
         <div>
+          {mine && match === "ask" && batch.place && batch.upload_id && (
+            <div className="mb-5 rounded-xl border border-line bg-paper p-4" role="group" aria-label="Check the Google listing">
+              <p className="text-[15px]">
+                Found on Google: <b>{batch.place.name}</b>{batch.place.address ? `, ${batch.place.address}` : ""}. Is this your business?
+              </p>
+              <div className="mt-3 flex flex-wrap gap-2">
+                <Button className="!px-4 !py-1.5 text-[14px]" onClick={() => setMatch("yes")}>Yes, that's us</Button>
+                <Button variant="quiet" className="!px-4 !py-1.5 text-[14px]" onClick={async () => {
+                  try { await api.deleteHistory(batch.upload_id); setMatch("removed"); onSaved?.(); } catch (e) { setError(e.message); }
+                }}>No, remove these reviews</Button>
+              </div>
+              {error && <p role="alert" className="mt-2 text-[14px] text-crimson">{error}</p>}
+            </div>
+          )}
           {batch.place && (
             <p className="text-[14px] text-ink-soft">
               {batch.place.rating ? `${batch.place.rating}★ on Google${batch.place.total_reviews ? ` from ${batch.place.total_reviews} reviews` : ""}. ` : ""}
@@ -117,7 +139,7 @@ export default function InstantAnalysis({ name, address = "", mine = false, bran
           <div className="mt-5 flex flex-wrap items-center gap-3">
             <Button variant="quiet" className="!px-4 !py-1.5 text-[14px]" aria-expanded={onOpenAll ? undefined : showAll}
               onClick={() => (onOpenAll ? onOpenAll(batch) : setShowAll(!showAll))}>{!onOpenAll && showAll ? "Hide every review" : "See every review"}</Button>
-            {batch.upload_id && <span className="text-[14px] text-sea">Saved to Insights, Competitors.</span>}
+            {batch.upload_id && <span className="text-[14px] text-sea">{mine ? "Saved to Your reviews." : "Saved to Insights, Competitors."}</span>}
           </div>
           {!onOpenAll && showAll && (
             <div className="mt-10 border-t border-line pt-10">

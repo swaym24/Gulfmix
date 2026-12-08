@@ -35,10 +35,17 @@ export default function Reviews({ company, dbAvailable, autoReviews, aiEnabled, 
   const fileRef = useRef(null);
   const branches = company?.branches || [];
 
+  const [googleBatches, setGoogleBatches] = useState([]);   // Google reviews brought in for my business, so a wrong match can be removed
   const load = () => {
     if (!getWorkspaceKey()) { setData({ total: 0, rows: [] }); return; }
     api.myReviews().then(setData).catch((e) => setError(e.message));
+    api.history().then((h) => setGoogleBatches((h.uploads || []).filter((u) => !u.owner && u.label.includes("(Google reviews"))))
+      .catch(() => setGoogleBatches([]));
   };
+  async function removeBatch(u) {
+    setError(""); setNote("");
+    try { await api.deleteHistory(u.id); setNote("Removed those Google reviews."); load(); } catch (e) { setError(e.message); }
+  }
   useEffect(() => { if (dbAvailable && company?.setup_done) load(); }, [dbAvailable, company?.setup_done]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   async function save(makeRequest) {
@@ -115,6 +122,20 @@ export default function Reviews({ company, dbAvailable, autoReviews, aiEnabled, 
       </section>
       <ErrorNote>{error}</ErrorNote>
       {note && <p className="mt-4 text-[15px] text-sea">{note}</p>}
+
+      {googleBatches.length > 0 && (
+        <section className="mt-6 rounded-2xl border border-line bg-card px-5 py-4" aria-label="Google reviews brought in">
+          <p className="text-[15px] text-ink-soft">Google reviews in this list. If GulfMix found the wrong place, remove them.</p>
+          <ul className="mt-2 space-y-2">
+            {googleBatches.map((u) => (
+              <li key={u.id} className="flex flex-wrap items-center justify-between gap-3 text-[15px]">
+                <span>{u.label.replace(/ \(Google reviews.*\)$/, "")}: {u.total} reviews</span>
+                <Button variant="quiet" className="!px-4 !py-1.5 text-[14px]" onClick={() => removeBatch(u)}>Remove</Button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
 
       {(fetching || (autoReviews && !linked && data.total === 0)) && (
         <section className="mt-6 rounded-2xl border border-line bg-card p-6" aria-label="Google listings">
