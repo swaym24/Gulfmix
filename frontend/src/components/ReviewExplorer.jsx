@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import AiText from "./AiText";
 import ShowInEnglish from "./ShowInEnglish";
 import CheckSentiment from "./CheckSentiment";
 import { api, loadPref, savePref } from "../lib/api";
@@ -168,13 +169,13 @@ export default function ReviewExplorer({ rows, business, aiEnabled, inbox = fals
           </Button>
         </div>
       </div>
-      {!aiEnabled && <p className="mt-2 text-[13px] text-ink-soft">Without the AI key, Translate gives a rough word-by-word meaning in English, and Summarise is off.</p>}
+      {!aiEnabled && <p className="mt-2 text-[13px] text-ink-soft">The AI is off, so Translate works for English only (with GulfMix's Gulf Arabic dictionary) and Summarise is off.</p>}
       <ErrorNote>{error}</ErrorNote>
 
       {summary && (
         <div className="mt-5 rounded-2xl border border-sea/40 bg-sea/5 p-5 text-[15.5px] leading-relaxed">
           <p className="mb-2 font-medium">Summary of these {filtered.length} {describe}reviews</p>
-          {summary.split("\n").filter((l) => l.trim()).map((l, i) => <p key={i}>{l.replace(/\*\*/g, "")}</p>)}
+          <AiText text={summary} />
         </div>
       )}
 
@@ -185,7 +186,7 @@ export default function ReviewExplorer({ rows, business, aiEnabled, inbox = fals
             <li key={r.id || i} className={`grid gap-1 py-4 sm:gap-6 ${inbox ? "md:grid-cols-[minmax(0,1fr)_minmax(0,0.8fr)]" : "sm:grid-cols-[minmax(0,1fr)_auto]"}`}>
               <div className="min-w-0">
                 <p dir="auto" className="text-[16.5px] leading-relaxed">{r.text}</p>
-                {t?.rough ? <p className="mt-1 text-[15px] text-ink-soft"><span className="text-ink">Rough meaning:</span> {t.rough}</p>
+                {t?.rough ? <p className="mt-1 text-[15px] text-ink-soft"><span className="text-ink">In English:</span> {t.rough}</p>
                   : t && t !== r.text ? <p dir="auto" className="mt-1 text-[15px] text-ink-soft"><span className="text-ink">{lang}:</span> {t}</p>
                   : !t && <ShowInEnglish text={r.text} style={r.style} />}
                 <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] text-ink-soft">

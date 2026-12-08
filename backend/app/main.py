@@ -14,6 +14,11 @@ import os
 from datetime import date, datetime, timedelta, timezone
 from collections import Counter, defaultdict
 
+import warnings
+# NumPy on newer Apple-chip Macs (Accelerate) reports false "divide by zero / overflow / invalid value encountered in
+# matmul" warnings even when the result is fine. Hide only those; any real NaN still shows up in the results checks.
+warnings.filterwarnings("ignore", message=r".*encountered in matmul", category=RuntimeWarning)
+
 from dotenv import load_dotenv
 from fastapi import BackgroundTasks, FastAPI, File, Form, Header, HTTPException, UploadFile
 from typing import List
@@ -39,6 +44,22 @@ app.add_middleware(
     allow_origins=[o.strip() for o in os.getenv("FRONTEND_ORIGIN", "*").split(",")],
     allow_methods=["*"], allow_headers=["*"],
 )
+
+@app.middleware("http")
+async def _errors_reach_the_website(request, call_next):
+    """An unexpected error becomes a readable message. Without this the reply has no CORS header and the browser
+    reports it as "can't reach the API", which hides the real problem."""
+    try:
+        return await call_next(request)
+    except Exception as e:  # noqa: BLE001
+        from fastapi.responses import JSONResponse
+        print("Unexpected error on", request.url.path, "->", type(e).__name__, e)
+        msg = str(e) if isinstance(e, RuntimeError) else f"Something went wrong on the server ({type(e).__name__}). Try again."
+        origin = request.headers.get("origin")
+        allowed = os.getenv("FRONTEND_ORIGIN", "*").strip() or "*"
+        headers = {"Access-Control-Allow-Origin": origin if origin and (allowed == "*" or origin in allowed.split(",")) else allowed.split(",")[0]}
+        return JSONResponse({"detail": msg}, status_code=500, headers=headers)
+
 
 MODEL = model_mod.BackgroundModel()     # loads in the background: the API answers straight away
 from . import topic_model as _tm  # noqa: E402
@@ -70,7 +91,8 @@ def _db_reason(e) -> str:
     m = str(e).lower()
     if "password authentication failed" in m:
         return "the database password in DATABASE_URL is wrong (it may have been reset in Neon): copy a fresh connection string from Neon > Connect"
-    if "could not translate host" in m or "name or service not known" in m or "nodename nor servname" in m:
+    if ("could not translate host" in m or "name or service not known" in m or "nodename nor servname" in m
+            or "failed to resolve host" in m or "name resolution" in m):
         return "the database address can't be found: check your internet connection and the host in DATABASE_URL"
     if "connection refused" in m:
         return "nothing answered at the database address: check DATABASE_URL (and, for a local database, that it's running)"
@@ -466,13 +488,16 @@ async def ai_translate(body: TranslateIn):
     """A full translation from the AI. Without the AI (or if it fails), English gets a rough word-by-word meaning
     from GulfMix's own Gulf Arabizi and Arabic word list, so a manager can still see what the complaint was."""
     texts = body.texts[:50]
+    problem = None
     if ai.ai_enabled():
         try:
             return {"translations": await ai.translate_many(texts, body.language), "rough": False}
         except Exception as e:
-            print("Translation failed, using the word list:", e)
+            problem = str(e) if isinstance(e, RuntimeError) else f"the AI failed ({type(e).__name__})"
+            print("Translation failed:", problem)
     if body.language != "English":
-        raise HTTPException(503, "Translating into other languages needs the AI key in the backend settings.")
+        raise HTTPException(503, f"Couldn't translate into {body.language}: {problem}" if problem else
+                            f"Translating into {body.language} needs the AI: add LLM_API_KEY to the backend settings.")
     return {"translations": [gloss.rough_english(t)["text"] for t in texts], "rough": True}
 
 
@@ -1007,6 +1032,19 @@ def _bearer(authorization: Optional[str]) -> str:
     return a[7:].strip() if a.lower().startswith("bearer ") else a
 
 
+def _is_admin_email(email) -> bool:
+    """GulfMix staff (you), from ADMIN_EMAILS (comma-separated). Only they check reviews to train and measure the model."""
+    admins = {e.strip().lower() for e in os.getenv("ADMIN_EMAILS", "").split(",") if e.strip()}
+    return bool(email) and email.strip().lower() in admins
+
+
+def _need_admin(authorization: Optional[str]):
+    user = _need_user(authorization)
+    if not _is_admin_email(user.get("email")):
+        raise HTTPException(403, "Only GulfMix staff can do this (ADMIN_EMAILS).")
+    return user
+
+
 def _need_user(authorization: Optional[str]):
     _need_db()
     user = db.session_user(_bearer(authorization))
@@ -1019,7 +1057,8 @@ def _me_payload(user, ws_id=None):
     companies = db.memberships(user["id"])
     current = next((c for c in companies if c["workspace_id"] == ws_id), companies[0] if companies else None)
     ws = db.get_workspace_by_id(current["workspace_id"]) if current else None
-    return {"user": user, "companies": [{"name": c["name"] or "Unnamed company", "role": c["role"], "key": c["key"]} for c in companies],
+    return {"user": {**user, "is_admin": _is_admin_email(user.get("email"))},
+            "companies": [{"name": c["name"] or "Unnamed company", "role": c["role"], "key": c["key"]} for c in companies],
             "workspace_key": current["key"] if current else None, "role": current["role"] if current else None,
             "company": db.company(ws) if ws else None}
 
@@ -1272,9 +1311,11 @@ class CheckIn(BaseModel):
 
 
 @app.post("/my-reviews/{review_id}/check")
-def check_review(review_id: int, body: CheckIn, x_workspace_key: Optional[str] = Header(default=None)):
-    """Someone says what a review really is ("right" confirms the model, or a different answer corrects it).
+def check_review(review_id: int, body: CheckIn, x_workspace_key: Optional[str] = Header(default=None),
+                 authorization: Optional[str] = Header(default=None)):
+    """GulfMix staff say what a review really is ("right" confirms the model, or a different answer corrects it).
     The review's sentiment changes everywhere, and the check is kept to measure the model on real reviews."""
+    _need_admin(authorization)
     ws = _need_ws(x_workspace_key)
     out = db.check_review(ws["id"], review_id, body.sentiment)
     if not out:
@@ -1328,7 +1369,8 @@ def accuracy_report(rows: list) -> dict:
 
 
 @app.get("/my-reviews/checked")
-def checked_stats(x_workspace_key: Optional[str] = Header(default=None)):
+def checked_stats(x_workspace_key: Optional[str] = Header(default=None), authorization: Optional[str] = Header(default=None)):
+    _need_admin(authorization)
     ws = _need_ws(x_workspace_key)
     return accuracy_report(db.checked_reviews(ws["id"]))
 
@@ -1345,20 +1387,46 @@ def _labels_csv(rows, filename):
 
 
 @app.get("/my-reviews/checked.csv")
-def checked_csv(x_workspace_key: Optional[str] = Header(default=None)):
+def checked_csv(x_workspace_key: Optional[str] = Header(default=None), authorization: Optional[str] = Header(default=None)):
     """This company's checked reviews, to train and test GulfMix's model in Colab (GulfMix_Distill.ipynb)."""
+    _need_admin(authorization)
     ws = _need_ws(x_workspace_key)
     return _labels_csv(db.checked_reviews(ws["id"]), "checked_reviews.csv")
 
 
 @app.get("/labels/all.csv")
-def all_labels_csv(x_tasks_token: Optional[str] = Header(default=None)):
-    """Checked reviews from every company (not demo copies), for the GulfMix owner to train on. Needs TASKS_TOKEN."""
+def all_labels_csv(x_tasks_token: Optional[str] = Header(default=None), authorization: Optional[str] = Header(default=None)):
+    """Checked reviews from every company (not demo or sample data), for GulfMix staff to train on.
+    Signed in as an admin, or the X-Tasks-Token header."""
     expected = os.getenv("TASKS_TOKEN", "").strip()
-    if not expected or not x_tasks_token or not secrets.compare_digest(expected, x_tasks_token.strip()):
-        raise HTTPException(403, "Needs the X-Tasks-Token header.")
+    if not (expected and x_tasks_token and secrets.compare_digest(expected, x_tasks_token.strip())):
+        _need_admin(authorization)
     _need_db()
-    return _labels_csv(db.checked_reviews(None), "gulfmix_checked_reviews.csv")
+    return _labels_csv(db.checked_reviews(None), "checked_reviews.csv")
+
+
+@app.get("/admin/label-queue")
+def admin_label_queue(limit: int = 20, authorization: Optional[str] = Header(default=None)):
+    """Reviews nobody has checked yet, from every client company (not demo or sample data), in random order.
+    Mostly Arabizi and Arabic first: that's where the model needs real examples most."""
+    _need_admin(authorization)
+    _need_db()
+    return {"reviews": db.label_queue(max(1, min(limit, 50))), "accuracy": accuracy_report(db.checked_reviews(None))}
+
+
+class AdminLabelIn(BaseModel):
+    sentiment: str = Field(..., pattern="^(negative|neutral|positive|skip)$")
+
+
+@app.post("/admin/label/{review_id}")
+def admin_label(review_id: int, body: AdminLabelIn, authorization: Optional[str] = Header(default=None)):
+    _need_admin(authorization)
+    _need_db()
+    if body.sentiment == "skip":
+        return {"ok": True}
+    if not db.check_review(None, review_id, body.sentiment):
+        raise HTTPException(404, "That review wasn't found.")
+    return {"ok": True}
 
 
 # ---------- Weekly report (sales) and questions about sales ----------

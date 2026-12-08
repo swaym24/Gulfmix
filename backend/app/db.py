@@ -841,11 +841,14 @@ def end_session(token: str):
         c.execute(delete(sessions).where(sessions.c.token_hash == _hash(token)))
 
 
-def check_review(ws_id: int, review_id: int, sentiment: str):
-    """A person says what this review really is. Keeps the model's first answer for measuring it."""
+def check_review(ws_id: Optional[int], review_id: int, sentiment: str):
+    """A person says what this review really is. Keeps the model's first answer for measuring it.
+    ws_id None: any company (GulfMix staff labelling)."""
     with engine.begin() as c:
-        row = c.execute(select(reviews.c.sentiment, reviews.c.model_sentiment).where(
-            reviews.c.id == review_id, reviews.c.upload_id.in_(select(uploads.c.id).where(uploads.c.workspace_id == ws_id)))).first()
+        cond = [reviews.c.id == review_id]
+        if ws_id is not None:
+            cond.append(reviews.c.upload_id.in_(select(uploads.c.id).where(uploads.c.workspace_id == ws_id)))
+        row = c.execute(select(reviews.c.sentiment, reviews.c.model_sentiment).where(*cond)).first()
         if not row:
             return None
         model = row[1] or row[0]
@@ -862,7 +865,8 @@ def checked_reviews(ws_id: Optional[int] = None) -> list:
             .select_from(reviews.join(uploads, reviews.c.upload_id == uploads.c.id)
                          .join(workspaces, uploads.c.workspace_id == workspaces.c.id))
             .where(reviews.c.checked_at.is_not(None)))
-    stmt = stmt.where(uploads.c.workspace_id == ws_id) if ws_id is not None else stmt.where(~workspaces.c.business.like("Demo:%"))
+    stmt = (stmt.where(uploads.c.workspace_id == ws_id) if ws_id is not None
+            else stmt.where(~workspaces.c.business.like("Demo:%"), ~uploads.c.label.like("Sample%")))
     with engine.connect() as c:
         rows = c.execute(stmt.order_by(reviews.c.checked_at)).mappings().all()
     seen, out = set(), []
@@ -875,6 +879,28 @@ def checked_reviews(ws_id: Optional[int] = None) -> list:
                     "style": r["style"], "topic": r["topic"], "checked_at": r["checked_at"]})
     for o in out:
         o.pop("_k")
+    return out
+
+
+def label_queue(limit: int = 20) -> list:
+    """Unchecked reviews from real client companies (no demo copies, no sample data), random, one per text,
+    Arabizi/Arabic/mixed first."""
+    with engine.connect() as c:
+        done = {t.strip().lower() for (t,) in c.execute(select(reviews.c.text).where(reviews.c.checked_at.is_not(None)))}
+        rows = c.execute(
+            select(reviews.c.id, reviews.c.text, reviews.c.style, reviews.c.topic)
+            .select_from(reviews.join(uploads, reviews.c.upload_id == uploads.c.id).join(workspaces, uploads.c.workspace_id == workspaces.c.id))
+            .where(reviews.c.checked_at.is_(None), ~workspaces.c.business.like("Demo:%"), ~uploads.c.label.like("Sample%"))
+            .order_by(func.random()).limit(limit * 6)).mappings().all()
+    seen, out = set(), []
+    for r in sorted(rows, key=lambda r: r["style"] == "english"):
+        k = r["text"].strip().lower()
+        if k in seen or k in done:
+            continue
+        seen.add(k)
+        out.append(dict(r))
+        if len(out) >= limit:
+            break
     return out
 
 

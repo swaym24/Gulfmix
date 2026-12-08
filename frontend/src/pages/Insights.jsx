@@ -15,7 +15,7 @@ export default function Insights({ view, setView, ...props }) {
             className={`rounded-full px-4 py-1.5 text-[15px] ${own === id ? "bg-ink text-paper" : "text-ink-soft hover:text-ink"}`}>{label}</button>
         ))}
       </div>
-      {own === "models" ? <Models health={props.health} company={props.company} /> : own === "sales"
+      {own === "models" ? <Models health={props.health} company={props.company} isAdmin={props.isAdmin} /> : own === "sales"
         ? <Sales dbAvailable={props.dbAvailable} company={props.company} business={props.business} autoReviews={props.autoReviews}
             aiEnabled={props.aiEnabled} foodicsNotice={props.foodicsNotice} />
         : <History dbAvailable={props.dbAvailable} autoReviews={props.autoReviews} openBusiness={props.openBusiness} business={props.business}

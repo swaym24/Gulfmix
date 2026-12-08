@@ -14,7 +14,7 @@ function downloadTemplate() {
 }
 
 /** Your own company's reviews only: Google plus any other platform you upload, with replied / not replied. */
-export default function Reviews({ company, dbAvailable, autoReviews, aiEnabled, go, lookUp, onCompanyChange }) {
+export default function Reviews({ company, dbAvailable, autoReviews, aiEnabled, go, lookUp, onCompanyChange , isAdmin }) {
   const [data, setData] = useState(null);
   const [error, setError] = useState("");
   const [note, setNote] = useState("");
@@ -186,7 +186,7 @@ export default function Reviews({ company, dbAvailable, autoReviews, aiEnabled, 
               </dl>
             </section>
           </div>
-          <ReviewExplorer rows={data.rows} business={company?.name} aiEnabled={aiEnabled} inbox onMarkReplied={markReplied} onCheck={checkReview}
+          <ReviewExplorer rows={data.rows} business={company?.name} aiEnabled={aiEnabled} inbox onMarkReplied={markReplied} onCheck={isAdmin ? checkReview : undefined}
             title="Every review" initialReply={data.replied_counts?.not_replied ? "needs" : "all"} />
         </div>
       )}

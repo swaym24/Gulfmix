@@ -40,20 +40,49 @@ def keyword_topic(text: str) -> str:
     return best if words & _KW[best] else "other"
 
 
+FALLBACK_MODELS = ["openai/gpt-oss-120b", "openai/gpt-oss-20b"]     # Groq's current models (late 2026)
+_working_model: dict = {}                                            # model that worked, so we don't retry dead ones
+
+
 async def _chat(system: str, user: str, max_tokens=800, json_mode=False) -> str:
+    """One AI call. If the configured model has been retired by the provider (Groq retires models often), it moves
+    on to a current one by itself, and every failure becomes a plain message instead of a server error."""
     base, key, model = _cfg()
     if not key:
-        raise RuntimeError("AI features need LLM_API_KEY. Add your free Groq key to backend/.env")
-    body = {"model": model, "temperature": 0.3, "max_tokens": max_tokens,
-            "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}]}
-    if json_mode:
-        body["response_format"] = {"type": "json_object"}
-    async with httpx.AsyncClient(timeout=60) as client:
-        r = await client.post(f"{base}/chat/completions", json=body, headers={"Authorization": f"Bearer {key}"})
-    if r.status_code == 429:
-        raise RuntimeError("The free AI limit was reached for now. Wait a minute and try again.")
-    r.raise_for_status()
-    return r.json()["choices"][0]["message"]["content"].strip()
+        raise RuntimeError("The AI isn't switched on: add LLM_API_KEY to backend/.env (a free Groq key).")
+    tried = []
+    for m in dict.fromkeys([_working_model.get(model, model)] + [x for x in FALLBACK_MODELS if base.endswith("groq.com/openai/v1")]):
+        body = {"model": m, "temperature": 0.3, "max_tokens": max_tokens,
+                "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}]}
+        if "gpt-oss" in m:                      # reasoning models: think briefly, and leave room for the answer
+            body["reasoning_effort"] = "low"
+            body["max_tokens"] = max_tokens + 1500
+        if json_mode:
+            body["response_format"] = {"type": "json_object"}
+        try:
+            async with httpx.AsyncClient(timeout=60) as client:
+                r = await client.post(f"{base}/chat/completions", json=body, headers={"Authorization": f"Bearer {key}"})
+        except httpx.HTTPError as e:
+            raise RuntimeError(f"Couldn't reach the AI service ({type(e).__name__}). Check your internet connection and try again.")
+        if r.status_code == 200:
+            content = (r.json()["choices"][0]["message"].get("content") or "").strip()
+            if not content:
+                raise RuntimeError("The AI sent back an empty answer. Try again.")
+            if m != model:
+                _working_model[model] = m
+                print(f"AI: the model '{model}' isn't available any more, using '{m}'. Set LLM_MODEL={m} to skip this.")
+            return content
+        if r.status_code in (401, 403):
+            raise RuntimeError("The AI key was refused: it may have been deleted or replaced. Make a new key at "
+                               "console.groq.com > API Keys and put it in LLM_API_KEY (backend/.env and Render).")
+        if r.status_code == 429:
+            raise RuntimeError("The free AI limit was reached for now. Wait a minute and try again.")
+        text = r.text.lower()
+        if r.status_code in (400, 404) and "model" in text and any(w in text for w in ("decommission", "not found", "does not exist", "not exist", "deprecat")):
+            tried.append(m)
+            continue                            # retired model: try the next one
+        raise RuntimeError(f"The AI service returned an error ({r.status_code}). Try again in a moment.")
+    raise RuntimeError(f"The AI model isn't available ({', '.join(tried)}). Set LLM_MODEL=openai/gpt-oss-120b in backend/.env.")
 
 
 async def topics_for(texts: list[str]) -> list[str]:
@@ -87,8 +116,9 @@ async def suggest_reply(text: str, sentiment: str, business: str, tone: str) -> 
     system = (f"You write short public replies to customer reviews for {business or 'a small business'} in the UAE. "
               f"Tone: {tone}. Reply in the same language style the customer used (English, Arabic, or Arabizi). "
               "2-3 sentences. Thank them, address the specific point, and for complaints offer a concrete next step "
-              "(e.g. contact us on WhatsApp). Never invent discounts, refunds or facts. No hashtags.")
-    return await _chat(system, f"Review ({sentiment}): {text}", max_tokens=250)
+              "(e.g. contact us on WhatsApp). Never invent discounts, refunds or facts. No hashtags. Plain text, no markdown.")
+    reply = await _chat(system, f"Review ({sentiment}): {text}", max_tokens=250)
+    return reply.replace("**", "").replace("__", "").strip()          # it's pasted on Google: no formatting marks
 
 
 async def weekly_summary(reviews: list[dict], business: str) -> str:

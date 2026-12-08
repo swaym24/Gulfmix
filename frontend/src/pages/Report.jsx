@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import AiText from "../components/AiText";
 import { api, getWorkspaceKey, loadPref, savePref } from "../lib/api";
 import { Button, ErrorNote } from "../components/ui";
 import AskSales from "../components/AskSales";
@@ -174,7 +175,7 @@ export default function Report({ company, dbAvailable, aiEnabled, go }) {
         {aiEnabled ? (
           <>
             {!summary && <Button className="mt-3" onClick={writeSummary} disabled={busy}>{busy ? "Writing…" : "Write this week's summary"}</Button>}
-            {summary && <div className="mt-3 whitespace-pre-wrap rounded-2xl border border-line bg-card px-5 py-4 text-[15.5px] leading-relaxed">{summary}</div>}
+            {summary && <div className="mt-3 rounded-2xl border border-line bg-card px-5 py-4 text-[15.5px] leading-relaxed"><AiText text={summary} /></div>}
           </>
         ) : <p className="mt-2 text-[14px] text-ink-soft">The written summary needs the AI key in the backend settings.</p>}
       </section>

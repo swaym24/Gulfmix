@@ -1,4 +1,5 @@
 import { useState } from "react";
+import AiText from "./AiText";
 import { api } from "../lib/api";
 import { Button } from "./ui";
 
@@ -48,7 +49,7 @@ export default function AskSales({ currency, aiEnabled }) {
           {answer && (
             <div className="mt-4 border-l-2 border-sea/60 pl-4">
               <p className="text-[13px] text-ink-soft">{answer.q}</p>
-              <p className="mt-1 whitespace-pre-wrap text-[16px] leading-relaxed">{answer.a}</p>
+              <AiText text={answer.a} className="mt-1 text-[16px] leading-relaxed" />
             </div>
           )}
         </>

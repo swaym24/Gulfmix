@@ -103,6 +103,9 @@ export const api = {
   checkReview: (id, sentiment) => request(`/my-reviews/${id}/check`, json({ sentiment })),
   checkedStats: () => request("/my-reviews/checked", { headers: keyHeader() }),
   downloadChecked: () => download("/my-reviews/checked.csv", "checked_reviews.csv"),
+  labelQueue: () => request("/admin/label-queue?limit=20", { headers: keyHeader(false) }),
+  label: (id, sentiment) => request(`/admin/label/${id}`, json({ sentiment }, "POST", false)),
+  downloadAllChecked: () => download("/labels/all.csv", "checked_reviews.csv"),
   // sales
   salesWeekly: (currency = "AED", week = "") => request(`/sales/weekly?${new URLSearchParams({ currency, week })}`, { headers: keyHeader() }),
   weeklyAI: (currency = "AED", week = "") => request("/ai/weekly-sales", json({ currency, week })),

@@ -10,6 +10,7 @@ import Bookings from "./pages/Bookings";
 import DemoTour from "./components/DemoTour";
 import Setup from "./pages/Setup";
 import Account from "./pages/Account";
+import Label from "./pages/Label";
 
 function Status({ health }) {
   const parts = [];
@@ -210,15 +211,16 @@ export default function App() {
               signInReady={signInReady} onSignIn={signIn} onSignedIn={signedIn} theme={theme} foodicsAvailable={!!health?.foodics}
               onDemo={startDemo} demoBusy={demoBusy}
               onDone={setupDone} editing={!!company?.setup_done} />}
-            {tab === "reviews" && <Reviews company={company} dbAvailable={db} autoReviews={auto} aiEnabled={ai} go={go} lookUp={lookUp} onCompanyChange={setCompany} />}
+            {tab === "reviews" && <Reviews company={company} dbAvailable={db} autoReviews={auto} aiEnabled={ai} go={go} lookUp={lookUp} onCompanyChange={setCompany} isAdmin={!!user?.is_admin} />}
+            {tab === "label" && <Label user={user} go={go} />}
             {tab === "bookings" && <Bookings company={company} dbAvailable={db} />}
             {tab === "report" && <Report company={company} dbAvailable={db} aiEnabled={ai} go={go} />}
             {tab === "insights" && <Insights key={insightsView} view={insightsView} setView={setInsightsView} dbAvailable={db} company={company}
-              business={business} autoReviews={auto} aiEnabled={ai} foodicsNotice={foodicsNotice} openBusiness={lookUp} onCompanyChange={setCompany} health={health} />}
+              business={business} autoReviews={auto} aiEnabled={ai} foodicsNotice={foodicsNotice} openBusiness={lookUp} onCompanyChange={setCompany} health={health} isAdmin={!!user?.is_admin} />}
             {tab === "business" && <Business query={lookup} dbAvailable={db} autoReviews={auto} business={business} aiEnabled={ai} />}
             {tab === "account" && <Account user={user} role={role} companies={companies} company={company} theme={theme}
               signInReady={signInReady} onSignIn={signIn} onSignedIn={signedIn} onSignOut={signOut} onStartOver={startOver} onDemo={startDemo} demoBusy={demoBusy} onCompanyChange={setCompany} onSwitch={switchCompany}
-              onEditCompany={() => go("setup")} onNewCompany={newCompany} onKeyChange={(k) => setWorkspaceKey(k)} />}
+              onEditCompany={() => go("setup")} onNewCompany={newCompany} onKeyChange={(k) => setWorkspaceKey(k)} go={go} />}
           </>
         )}
       </main>

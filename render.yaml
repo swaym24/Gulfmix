@@ -13,6 +13,8 @@ services:
     envVars:
       - key: PYTHON_VERSION
         value: 3.11.9
+      - key: ADMIN_EMAILS         # your sign-in email: you can check reviews to measure and train the model
+        sync: false
       - key: TASKS_TOKEN          # lets the daily GitHub schedule send the emails; Render makes a random one
         generateValue: true
       - key: SENTIMENT_MODEL      # the free plan has 512 MB: use the distilled model (GulfMix_Distill.ipynb)

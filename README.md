@@ -242,18 +242,20 @@ day's counts. Client phones and emails are hashed before saving.
 - **Gulf seed set** — our own test reviews, drafted with AI and checked by native Gulf Arabic speakers
 - Base model **XLM-RoBERTa** (MIT licence)
 
-## Checking reviews: real accuracy and better training data
+## Checking reviews (GulfMix staff only): real accuracy and better training data
 
-Under every review on the Reviews page, GulfMix asks **"Right?"**. Answer **Yes**, or **No, it's…** and pick the right one.
-- A correction changes that review everywhere: counts, the weekly report, complaint topics and alerts.
-- Every answer, yes or no, measures the model on real customers. **Insights > Models** shows the live accuracy against
-  the **70% target**, the keyword rules' accuracy on the same reviews, and a likely range (check 50+ for a number you can trust).
-- **Download checked reviews (CSV)** on that page, put the file in `gulfmix_data` on your Google Drive as
-  `checked_reviews.csv`, and run `GulfMix_Distill.ipynb`: it trains on 80% of them and keeps 20% as the final test. It
-  only uploads a model that, on those held-out real reviews, **reaches 70% accuracy and beats the keyword rules**.
-- The owner can download every company's checked reviews (not demo copies) with
-  `curl -H "X-Tasks-Token: <TASKS_TOKEN>" https://<your-api>/labels/all.csv -o gulfmix_checked_reviews.csv`.
-  If you use clients' corrections to train, say so in your terms.
+Clients never label anything. You (GulfMix staff) do:
+1. Add your sign-in email to `ADMIN_EMAILS` (backend/.env and Render). Sign in with that email.
+2. **Account > Label reviews** shows real client reviews nobody has checked (Arabizi and Arabic first; demo and sample
+   data left out). Press 1 / 2 / 3 for negative / neutral / positive, S to skip. The model's guess isn't shown, so it
+   can't sway you. Staff also see "Right?" under each review on the Reviews page.
+3. A check fixes that review everywhere (counts, reports, alerts) and measures the model: the Label page and
+   Insights > Models show live accuracy against the **70% target**, next to the keyword rules on the same reviews.
+4. **Download every checked review (CSV)**, put it in `gulfmix_data` on Google Drive as `checked_reviews.csv`, and run
+   `GulfMix_Distill.ipynb`: it trains on 80%, keeps 20% as the final test, and only uploads a model that reaches 70%
+   and beats the keyword rules on those held-out real reviews.
+
+If you use clients' reviews to improve the model, say so in your terms.
 
 ## How the models were checked for overfitting
 
@@ -265,7 +267,10 @@ Every model is tested on data it never trained on, and only used when it beats a
   Two leaks were found and fixed: the test's growth rate now comes only from weeks before the test, and the no-show
   model no longer counts cancelled bookings in "how busy was that day".
 - **No-show risk**: AUC on training vs unseen months within 0.00–0.05 on three different datasets, and its
-  percentages are honest (predicted vs actual no-show rate within about 3 points in every fifth of bookings).
+  percentages are honest (predicted vs actual no-show rate within about 3 points in every fifth of bookings). On the
+  simulated salon, even a model that knew each client's hidden true chance of not turning up would score only
+  0.68–0.75 AUC; GulfMix scores 0.67–0.71, within 0.01–0.04 of that ceiling. Pushing it to 0.8 would mean leaking
+  information it can't know when a booking is made, so it isn't done.
 - **Unusual days**: tested by planting 192 big drops and spikes in simulated sales, with and without a lasting
   jump in sales (a new menu, a second delivery app). The model now follows lasting changes in level and compares
   with the median of last year's same weekday, and the cutoff is 3.5 robust deviations: it finds about 62% of planted

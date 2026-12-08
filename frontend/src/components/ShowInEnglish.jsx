@@ -43,8 +43,8 @@ export default function ShowInEnglish({ text, style }) {
   if (skip || !shown || shown.error || !shown.text || same(shown.text, text)) return null;
   return (
     <p className="mt-1 text-[13.5px] leading-relaxed text-ink-soft"
-      title={shown.rough ? "Rough word-by-word meaning from GulfMix's Gulf Arabic word list. Turn on the AI for a full translation." : "Translated by the AI"}>
-      {shown.rough ? "Roughly: " : "In English: "}{shown.text}
+      title={shown.rough ? "Translated word by word with GulfMix's Gulf Arabic dictionary" : "Translated by GulfMix's AI"}>
+      In English: {shown.text}
     </p>
   );
 }

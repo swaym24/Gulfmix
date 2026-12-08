@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import AiText from "../components/AiText";
 import { api, ensureWorkspace, getWorkspaceKey, loadPref, savePref } from "../lib/api";
 import { Button, ErrorNote } from "../components/ui";
 import SalesChart from "../components/SalesChart";
@@ -299,7 +300,7 @@ export default function Sales({ dbAvailable, company, business, autoReviews, aiE
         <p className="mt-3 text-[13px] text-ink-soft">These show sales and complaints moving together. They don't prove one caused the other.</p>
         <div className="mt-5">
           {aiEnabled && <Button variant="quiet" onClick={askAI} disabled={busy === "ai"}>{busy === "ai" ? "Writing a plan…" : "Turn this into a plan with AI"}</Button>}
-          {explain && <div className="mt-4 whitespace-pre-wrap rounded-2xl border border-line bg-card px-5 py-4 text-[15px] leading-relaxed">{explain}</div>}
+          {explain && <div className="mt-4 rounded-2xl border border-line bg-card px-5 py-4 text-[15px] leading-relaxed"><AiText text={explain} /></div>}
         </div>
       </section>
 

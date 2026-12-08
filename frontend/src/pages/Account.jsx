@@ -7,7 +7,7 @@ import GoogleSignIn from "../components/GoogleSignIn";
 import EmailSignIn from "../components/EmailSignIn";
 
 /** Sign in, your team, company settings and the private code. */
-export default function Account({ user, role, companies, company, theme, signInReady, onSignIn, onSignedIn, onSignOut, onStartOver, onDemo, demoBusy, onSwitch,
+export default function Account({ user, role, companies, company, theme, signInReady, onSignIn, onSignedIn, onSignOut, onStartOver, onDemo, demoBusy, onSwitch, go,
                                   onEditCompany, onNewCompany, onKeyChange, onCompanyChange }) {
   const [people, setPeople] = useState(null);
   const [email, setEmail] = useState("");
@@ -130,6 +130,14 @@ export default function Account({ user, role, companies, company, theme, signInR
           </label>
         )}
       </section>
+
+      {user?.is_admin && (
+        <section aria-labelledby="staff-title" className="mt-10 rounded-2xl border border-line bg-card p-6">
+          <h2 id="staff-title" className="text-[22px] font-semibold">GulfMix staff</h2>
+          <p className="mt-2 max-w-[65ch] text-[15px] text-ink-soft">Check real client reviews to measure the sentiment model and train the next version. Clients don't see this.</p>
+          <button onClick={() => go && go("label")} className="mt-4 rounded-full bg-ink px-5 py-2 text-[15px] text-paper">Label reviews</button>
+        </section>
+      )}
 
       {company?.setup_done && <EmailSettings company={company} isOwner={isOwner} onChange={onCompanyChange} />}
 
