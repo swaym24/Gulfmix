@@ -12,7 +12,7 @@ const daysAgo = (n) => new Date(Date.now() - n * 86400000).toISOString().slice(0
 const negShare = (rows) => (rows.length ? Math.round((rows.filter((r) => r.sentiment === "negative").length / rows.length) * 100) : null);
 
 /** Your company at a glance. New companies see what to set up first. */
-export default function Overview({ company, dbAvailable, dbError, autoReviews, aiEnabled, signInReady, user, go, onStartSetup, onDemo, demoBusy }) {
+export default function Overview({ company, dbAvailable, dbError, apiDown, autoReviews, aiEnabled, signInReady, user, go, onStartSetup, onDemo, demoBusy }) {
   const [reviews, setReviews] = useState(null);
   const [sales, setSales] = useState(null);
   const [error, setError] = useState("");
@@ -54,10 +54,11 @@ export default function Overview({ company, dbAvailable, dbError, autoReviews, a
   if (!dbAvailable) {
     return (
       <div className="max-w-[70ch] text-[17px] text-ink-soft">
-        <p>GulfMix can't reach its database, so it can't show your company yet.</p>
+        <p>{apiDown ? "GulfMix can't reach its server right now, so it can't show your company yet."
+          : "GulfMix's server is running but can't reach its database, so it can't show your company yet."}</p>
+        {apiDown && <p className="mt-2 text-[15px]">If it doesn't come back within a minute: on your laptop, start the backend (backend/start.sh); on the live site, the free server may be waking up.</p>}
         {dbError && <p className="mt-2 text-ink">Reason: {dbError}.</p>}
-        <p className="mt-2 text-[15px]">It tries again by itself every few seconds; this page updates when it connects.
-          On your laptop, you can also remove the DATABASE_URL line from backend/.env to use a local database file instead.</p>
+        <p className="mt-2 text-[15px]">It tries again by itself every few seconds; this page updates when it connects.</p>
       </div>
     );
   }

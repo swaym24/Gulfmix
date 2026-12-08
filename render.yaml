@@ -70,8 +70,5 @@ services:
     envVars:
       - key: VITE_GOOGLE_CLIENT_ID  # same value as GOOGLE_CLIENT_ID above
         sync: false
-      - key: VITE_API_URL
-        fromService:
-          type: web
-          name: gulfmix-api
-          property: host
+      - key: VITE_API_URL           # the backend's public address (the internal "host" name doesn't work in browsers)
+        value: https://gulfmix-api.onrender.com

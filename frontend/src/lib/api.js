@@ -1,6 +1,9 @@
 // Backend address. Locally: http://localhost:8000. In production set VITE_API_URL in Vercel.
 const RAW_API = (import.meta.env.VITE_API_URL || "http://localhost:8000").replace(/\/$/, "");
-export const API_URL = /^https?:\/\//.test(RAW_API) ? RAW_API : `https://${RAW_API}`; // Render gives the host only
+// Render may give only a host, or even just the internal service name ("gulfmix-api"), which browsers can't find:
+// turn either into the public https://<name>.onrender.com address
+const HOST = /^https?:\/\//.test(RAW_API) ? RAW_API : `https://${RAW_API}`;
+export const API_URL = /^https:\/\/[^./:]+$/.test(HOST) ? `${HOST}.onrender.com` : HOST;
 
 async function request(path, options = {}) {
   let res;

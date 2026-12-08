@@ -205,7 +205,7 @@ export default function App() {
         {signInError && <p role="alert" className="mb-6 rounded-lg border border-crimson/30 bg-crimson/5 px-4 py-3 text-[15px] text-crimson">{signInError}</p>}
         {!booted ? <p className="text-[17px] text-ink-soft">Loading…</p> : (
           <>
-            {tab === "overview" && <Overview company={company} dbAvailable={db} dbError={health?.database_error} autoReviews={auto} aiEnabled={ai} signInReady={signInReady}
+            {tab === "overview" && <Overview company={company} dbAvailable={db} dbError={health?.database_error} apiDown={health === null} autoReviews={auto} aiEnabled={ai} signInReady={signInReady}
               user={user} go={go} onStartSetup={() => go("setup")} onDemo={startDemo} demoBusy={demoBusy} />}
             {tab === "setup" && <Setup company={company} signedIn={!!user} isOwner={!user || role === "owner"} autoReviews={auto}
               signInReady={signInReady} onSignIn={signIn} onSignedIn={signedIn} theme={theme} foodicsAvailable={!!health?.foodics}
